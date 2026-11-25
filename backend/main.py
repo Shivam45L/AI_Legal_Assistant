@@ -1,0 +1,94 @@
+"""FastAPI routes that connect the frontend to the RAG pipeline."""
+
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated
+import uuid
+
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import rag_pipeline
+
+FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    rag_pipeline.initialize()
+    yield
+
+
+app = FastAPI(title="Legal PDF RAG pipeline", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
+
+
+def current_user_id(x_user_id: Annotated[str, Header()]) -> str:
+    """Replace this demo identity handoff with your authenticated login session."""
+    if not x_user_id.strip():
+        raise HTTPException(401, "Login required")
+    return x_user_id
+
+
+@app.get("/")
+def home():
+    return FileResponse(FRONTEND_DIR / "index.html")
+
+
+@app.post("/documents", status_code=202)
+async def upload_pdf(
+    background_tasks: BackgroundTasks,
+    file: Annotated[UploadFile, File()],
+    user_id: Annotated[str, Depends(current_user_id)],
+):
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(415, "Upload a PDF file")
+    content = await file.read()
+    try:
+        from io import BytesIO
+        from PyPDF2 import PdfReader
+        PdfReader(BytesIO(content))
+    except Exception as exc:
+        raise HTTPException(400, "Invalid PDF") from exc
+
+    document_id = rag_pipeline.save_uploaded_pdf(file.filename, user_id, content)
+    background_tasks.add_task(rag_pipeline.ingest_document, document_id)
+    return {"document_id": str(document_id), "status": "Processing"}
+
+
+@app.get("/documents/{document_id}")
+def document_status(document_id: uuid.UUID, user_id: Annotated[str, Depends(current_user_id)]):
+    try:
+        return rag_pipeline.get_document_status(document_id, user_id)
+    except rag_pipeline.DocumentNotFound as exc:
+        raise HTTPException(404, "Document not found") from exc
+
+
+class Question(BaseModel):
+    question: str
+    document_id: uuid.UUID
+
+
+@app.post("/questions")
+def ask_question(payload: Question, user_id: Annotated[str, Depends(current_user_id)]):
+    try:
+        return rag_pipeline.answer_question(payload.document_id, user_id, payload.question)
+    except rag_pipeline.DocumentNotFound as exc:
+        raise HTTPException(404, "Document not found") from exc
+    except rag_pipeline.DocumentNotReady as exc:
+        raise HTTPException(409, "Document is not Ready") from exc
+
+
+@app.get("/documents/{document_id}/file")
+def original_pdf(document_id: uuid.UUID, user_id: Annotated[str, Depends(current_user_id)]):
+    try:
+        filename, pdf_bytes = rag_pipeline.get_original_pdf(document_id, user_id)
+    except rag_pipeline.DocumentNotFound as exc:
+        raise HTTPException(404, "Document not found") from exc
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )

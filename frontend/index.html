@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Legal PDF Assistant</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Legal PDF Assistant home"><span class="brand-mark">L</span><span>Legal PDF Assistant</span></a>
+      <span class="top-note">Private document Q&amp;A</span>
+    </header>
+
+    <section class="intro">
+      <p class="eyebrow">DOCUMENT WORKSPACE</p>
+      <h1>Ask your document.</h1>
+      <p class="subheading">Upload a PDF, let it finish processing, then ask questions with page citations.</p>
+    </section>
+
+    <section class="workspace">
+      <aside class="sidebar">
+        <label class="field-label" for="userId">User ID</label>
+        <input id="userId" class="text-input" value="demo-user" autocomplete="off">
+        <p class="hint">Demo identity for this sample. Connect this field to your app’s login session.</p>
+
+        <div class="divider"></div>
+        <h2 class="section-title">Your document</h2>
+        <form id="uploadForm" class="upload-box">
+          <label class="file-pick" for="pdfFile"><span class="upload-icon">↑</span><strong>Choose a PDF</strong><span>PDF files only</span></label>
+          <input id="pdfFile" type="file" accept="application/pdf,.pdf" hidden required>
+          <button class="button button-primary full-width" type="submit">Upload and process</button>
+        </form>
+        <div id="documentCard" class="document-card hidden">
+          <div class="file-icon">PDF</div>
+          <div class="document-details"><strong id="documentName">No document</strong><span id="documentStatus">Waiting for upload</span></div>
+          <span id="statusDot" class="status-dot"></span>
+        </div>
+        <p id="uploadMessage" class="message" role="status"></p>
+      </aside>
+
+      <section class="chat-panel" aria-label="Document questions">
+        <div class="chat-heading"><div><p class="eyebrow">QUESTION &amp; ANSWER</p><h2>Ask about the PDF</h2></div><span class="scope-pill">Selected document</span></div>
+        <div id="conversation" class="conversation">
+          <div class="welcome-card"><div class="sparkle">✦</div><h3>Your document, with sources.</h3><p>Once your PDF is ready, ask about payment, termination, liability, or any other clause.</p></div>
+        </div>
+        <form id="questionForm" class="question-form">
+          <textarea id="question" rows="1" placeholder="Ask a question about this document…" aria-label="Your question" required></textarea>
+          <button id="askButton" class="send-button" type="submit" aria-label="Send question" disabled>↑</button>
+        </form>
+        <p class="footnote">Answers use text extracted from your PDF and include source pages.</p>
+      </section>
+    </section>
+    <footer>Document answers are grounded in the uploaded PDF.</footer>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>
