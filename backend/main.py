@@ -37,6 +37,18 @@ def home():
     return FileResponse(FRONTEND_DIR / "index.html")
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    """Serve a small brand mark for browsers that request /favicon.ico."""
+    icon = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+        '<rect width="64" height="64" rx="14" fill="#173c35"/>'
+        '<path d="M22 14h9v28h17v8H22z" fill="#fff"/>'
+        '</svg>'
+    )
+    return Response(content=icon, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
+
+
 @app.post("/documents", status_code=202)
 async def upload_pdf(
     background_tasks: BackgroundTasks,

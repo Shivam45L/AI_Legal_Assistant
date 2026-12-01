@@ -8,6 +8,8 @@ from io import BytesIO
 from pathlib import Path
 
 import chromadb
+import pypdfium2 as pdfium
+import pytesseract
 from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from PyPDF2 import PdfReader
@@ -40,6 +42,11 @@ EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM
 CHUNK_WORDS = int(os.getenv("CHUNK_WORDS", "350"))
 CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "50"))
 TOP_K = int(os.getenv("TOP_K", "6"))
+OCR_LANGUAGE = os.getenv("OCR_LANGUAGE", "eng")
+OCR_RENDER_SCALE = float(os.getenv("OCR_RENDER_SCALE", "3.0"))
+TESSERACT_CMD = os.getenv("TESSERACT_CMD", "").strip()
+if TESSERACT_CMD:
+    pytesseract.pytesseract.tesseract_cmd = TESSERACT_CMD
 
 engine = create_engine(DATABASE_URL)
 SessionLocal = sessionmaker(engine, expire_on_commit=False)
@@ -86,6 +93,12 @@ class DocumentNotReady(Exception):
 def initialize() -> None:
     """Create PostgreSQL tables and load the embedding model."""
     global embedder
+    try:
+        pytesseract.get_tesseract_version()
+    except pytesseract.TesseractNotFoundError as exc:
+        raise RuntimeError(
+            "Tesseract OCR executable was not found. Install Tesseract and/or set TESSERACT_CMD in .env."
+        ) from exc
     Base.metadata.create_all(engine)
     embedder = SentenceTransformer(EMBEDDING_MODEL)
 
@@ -161,6 +174,40 @@ def split_chunks(text: str) -> list[str]:
     return chunks
 
 
+def merge_ocr_text(native_text: str, ocr_text: str) -> str:
+    """Keep native PDF text and add OCR lines containing text absent from it."""
+    native_text = native_text.strip()
+    ocr_text = ocr_text.strip()
+    if not native_text:
+        return ocr_text
+    if not ocr_text:
+        return native_text
+    native_words = set(re.findall(r"\w+", native_text.casefold()))
+    added_lines = []
+    for line in ocr_text.splitlines():
+        line = line.strip()
+        words = re.findall(r"\w+", line.casefold())
+        if not words:
+            continue
+        new_words = [word for word in words if word not in native_words]
+        if new_words and len(new_words) / len(words) >= 0.35:
+            added_lines.append(line)
+    if not added_lines:
+        return native_text
+    return native_text + "\n" + "\n".join(dict.fromkeys(added_lines))
+
+
+def ocr_pdf_page(rendered_page) -> str:
+    """Render a PDF page and recognize text from all visible content."""
+    bitmap = rendered_page.render(scale=OCR_RENDER_SCALE, grayscale=True)
+    try:
+        return pytesseract.image_to_string(
+            bitmap.to_pil(), lang=OCR_LANGUAGE, config="--psm 3"
+        ).strip()
+    finally:
+        bitmap.close()
+
+
 def ingest_document(document_id: uuid.UUID) -> None:
     with SessionLocal() as db:
         document = db.get(Document, document_id)
@@ -169,17 +216,21 @@ def ingest_document(document_id: uuid.UUID) -> None:
         try:
             reader = PdfReader(BytesIO(document.pdf_bytes))
             records: list[tuple[Clause, list[tuple[str, str]]]] = []
-            for page_number, page in enumerate(reader.pages, start=1):
-                for clause_text in split_clauses(page.extract_text() or ""):
-                    clause = Clause(
-                        document_id=document.id,
-                        user_id=document.user_id,
-                        page_number=page_number,
-                        clause_type=classify_clause(clause_text),
-                        full_text=clause_text,
-                    )
-                    parts = [(str(uuid.uuid4()), chunk) for chunk in split_chunks(clause_text)]
-                    records.append((clause, parts))
+            with pdfium.PdfDocument(document.pdf_bytes) as rendered_pdf:
+                for page_number, page in enumerate(reader.pages, start=1):
+                    native_text = page.extract_text() or ""
+                    ocr_text = ocr_pdf_page(rendered_pdf[page_number - 1])
+                    page_text = merge_ocr_text(native_text, ocr_text)
+                    for clause_text in split_clauses(page_text):
+                        clause = Clause(
+                            document_id=document.id,
+                            user_id=document.user_id,
+                            page_number=page_number,
+                            clause_type=classify_clause(clause_text),
+                            full_text=clause_text,
+                        )
+                        parts = [(str(uuid.uuid4()), chunk) for chunk in split_chunks(clause_text)]
+                        records.append((clause, parts))
 
             for clause, _ in records:
                 db.add(clause)
