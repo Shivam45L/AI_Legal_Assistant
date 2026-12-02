@@ -42,6 +42,11 @@
 
       <section class="chat-panel" aria-label="Document questions">
         <div class="chat-heading"><div><p class="eyebrow">QUESTION &amp; ANSWER</p><h2>Ask about the PDF</h2></div><span class="scope-pill">Selected document</span></div>
+        <section class="summary-panel" aria-label="Document summary">
+          <div class="summary-heading"><div><p class="eyebrow">MAP-REDUCE SUMMARY</p><h3>Summarize all clauses</h3></div><button id="summarizeButton" class="button button-primary" type="button" disabled>Summarize</button></div>
+          <p id="summaryStatus" class="summary-status">Upload and process a PDF first.</p>
+          <div id="summaryPoints" class="summary-points"></div>
+        </section>
         <div id="conversation" class="conversation">
           <div class="welcome-card"><div class="sparkle">✦</div><h3>Your document, with sources.</h3><p>Once your PDF is ready, ask about payment, termination, liability, or any other clause.</p></div>
         </div>

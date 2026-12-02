@@ -10,6 +10,9 @@ const documentStatus = document.querySelector("#documentStatus");
 const statusDot = document.querySelector("#statusDot");
 const uploadMessage = document.querySelector("#uploadMessage");
 const conversation = document.querySelector("#conversation");
+const summarizeButton = document.querySelector("#summarizeButton");
+const summaryStatus = document.querySelector("#summaryStatus");
+const summaryPoints = document.querySelector("#summaryPoints");
 
 let activeDocumentId = null;
 let ready = false;
@@ -26,7 +29,86 @@ function setStatus(status) {
   if (status === "Error") statusDot.classList.add("error");
   ready = status === "Ready";
   askButton.disabled = !ready;
+  summarizeButton.disabled = !ready;
 }
+
+async function openPdfPage(path, page, container) {
+  try {
+    const response = await fetch(path, { headers: headers() });
+    if (!response.ok) throw new Error("Could not open the source PDF");
+    const blobUrl = URL.createObjectURL(await response.blob());
+    window.open(`${blobUrl}#page=${page}`, "_blank", "noopener");
+  } catch (error) {
+    container.append(document.createTextNode(` ${error.message}`));
+  }
+}
+
+function renderSummary(points) {
+  summaryPoints.replaceChildren();
+  for (const point of points) {
+    const item = document.createElement("article");
+    item.className = "summary-point";
+    const text = document.createElement("p");
+    text.textContent = point.text;
+    item.append(text);
+    const refs = document.createElement("div");
+    refs.className = "summary-refs";
+    for (const ref of point.clause_refs || []) {
+      const link = document.createElement("a");
+      link.className = "page-link";
+      link.href = ref.page_url;
+      link.textContent = `${ref.clause_type} · page ${ref.page_number}`;
+      link.addEventListener("click", event => {
+        event.preventDefault();
+        openPdfPage(ref.page_url, ref.page_number, item);
+      });
+      refs.append(link);
+    }
+    item.append(refs);
+    summaryPoints.append(item);
+  }
+}
+
+async function pollSummary() {
+  while (activeDocumentId) {
+    const response = await fetch(`/documents/${activeDocumentId}/summary`, { headers: headers() });
+    const state = await response.json();
+    if (!response.ok) throw new Error(state.detail || "Could not read summary status");
+    summaryStatus.textContent = state.status === "Processing" ? "Summarizing clauses…" :
+      state.status === "Ready" ? (state.points.length ? "Summary ready" : "No clauses were extracted.") :
+      state.status === "Error" ? `Summary failed: ${state.error || "unknown error"}` : "Preparing summary…";
+    if (state.status === "Ready") {
+      renderSummary(state.points);
+      return;
+    }
+    if (state.status === "Error") return;
+    await new Promise(resolve => setTimeout(resolve, 1500));
+  }
+}
+
+summarizeButton.addEventListener("click", async () => {
+  if (!activeDocumentId || !ready) return;
+  summarizeButton.disabled = true;
+  summaryStatus.textContent = "Starting clause summaries…";
+  summaryPoints.replaceChildren();
+  try {
+    const response = await fetch(`/documents/${activeDocumentId}/summary`, {
+      method: "POST", headers: headers(),
+    });
+    const state = await response.json();
+    if (!response.ok) throw new Error(state.detail || "Could not start summarization");
+    if (state.status === "Ready") {
+      summaryStatus.textContent = state.points.length ? "Summary ready" : "No clauses were extracted.";
+      renderSummary(state.points);
+    } else {
+      await pollSummary();
+    }
+  } catch (error) {
+    summaryStatus.textContent = error.message;
+  } finally {
+    summarizeButton.disabled = !ready;
+  }
+});
 
 function addMessage(text, role) {
   if (conversation.querySelector(".welcome-card")) conversation.replaceChildren();
@@ -91,6 +173,8 @@ uploadForm.addEventListener("submit", async event => {
     const result = await response.json();
     if (!response.ok) throw new Error(result.detail || "Upload failed");
     activeDocumentId = result.document_id;
+    summaryPoints.replaceChildren();
+    summaryStatus.textContent = "Available when document processing finishes.";
     documentName.textContent = file.name;
     documentCard.classList.remove("hidden");
     setStatus(result.status);
@@ -133,14 +217,7 @@ questionForm.addEventListener("submit", async event => {
       link.textContent = `Open page ${citation.page_number}`;
       link.addEventListener("click", async clickEvent => {
         clickEvent.preventDefault();
-        try {
-          const pdfResponse = await fetch(citation.page_url, { headers: headers() });
-          if (!pdfResponse.ok) throw new Error("Could not open the source PDF");
-          const blobUrl = URL.createObjectURL(await pdfResponse.blob());
-          window.open(`${blobUrl}#page=${citation.page_number}`, "_blank", "noopener");
-        } catch (error) {
-          card.append(document.createTextNode(` ${error.message}`));
-        }
+        openPdfPage(citation.page_url, citation.page_number, card);
       });
       head.append(link);
       const snippet = document.createElement("div");

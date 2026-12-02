@@ -93,6 +93,31 @@ def ask_question(payload: Question, user_id: Annotated[str, Depends(current_user
         raise HTTPException(409, "Document is not Ready") from exc
 
 
+@app.post("/documents/{document_id}/summary", status_code=202)
+def start_summary(
+    document_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
+    user_id: Annotated[str, Depends(current_user_id)],
+):
+    try:
+        state, should_start = rag_pipeline.start_document_summary(document_id, user_id)
+        if should_start:
+            background_tasks.add_task(rag_pipeline.run_document_summary, document_id, user_id)
+        return state
+    except rag_pipeline.DocumentNotFound as exc:
+        raise HTTPException(404, "Document not found") from exc
+    except rag_pipeline.DocumentNotReady as exc:
+        raise HTTPException(409, "Document is not Ready") from exc
+
+
+@app.get("/documents/{document_id}/summary")
+def document_summary(document_id: uuid.UUID, user_id: Annotated[str, Depends(current_user_id)]):
+    try:
+        return rag_pipeline.get_document_summary(document_id, user_id)
+    except rag_pipeline.DocumentNotFound as exc:
+        raise HTTPException(404, "Document not found") from exc
+
+
 @app.get("/documents/{document_id}/file")
 def original_pdf(document_id: uuid.UUID, user_id: Annotated[str, Depends(current_user_id)]):
     try:
