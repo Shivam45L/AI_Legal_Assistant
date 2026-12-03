@@ -47,6 +47,21 @@
           <p id="summaryStatus" class="summary-status">Upload and process a PDF first.</p>
           <div id="summaryPoints" class="summary-points"></div>
         </section>
+        <section class="issue-panel" aria-label="Contract issue flags">
+          <div class="issue-heading"><div><p class="eyebrow">ISSUE FLAGGING</p><h3>Review contract risks</h3></div></div>
+          <div class="issue-controls">
+            <label class="field-label" for="perspective">My role</label>
+            <select id="perspective" class="text-input">
+              <option value="">Choose Client or Vendor</option>
+              <option value="client">Client</option>
+              <option value="vendor">Vendor</option>
+            </select>
+            <button id="analyzeIssuesButton" class="button button-primary" type="button" disabled>Analyze issues</button>
+          </div>
+          <p id="issueStatus" class="summary-status">Choose your role after the PDF is ready.</p>
+          <div id="issueFlags" class="issue-flags"></div>
+          <details class="extracted-values"><summary>Extracted clause values</summary><pre id="extractedValues">No values extracted yet.</pre></details>
+        </section>
         <div id="conversation" class="conversation">
           <div class="welcome-card"><div class="sparkle">✦</div><h3>Your document, with sources.</h3><p>Once your PDF is ready, ask about payment, termination, liability, or any other clause.</p></div>
         </div>

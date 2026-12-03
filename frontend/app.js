@@ -13,6 +13,11 @@ const conversation = document.querySelector("#conversation");
 const summarizeButton = document.querySelector("#summarizeButton");
 const summaryStatus = document.querySelector("#summaryStatus");
 const summaryPoints = document.querySelector("#summaryPoints");
+const perspectiveInput = document.querySelector("#perspective");
+const analyzeIssuesButton = document.querySelector("#analyzeIssuesButton");
+const issueStatus = document.querySelector("#issueStatus");
+const issueFlags = document.querySelector("#issueFlags");
+const extractedValues = document.querySelector("#extractedValues");
 
 let activeDocumentId = null;
 let ready = false;
@@ -30,7 +35,95 @@ function setStatus(status) {
   ready = status === "Ready";
   askButton.disabled = !ready;
   summarizeButton.disabled = !ready;
+  analyzeIssuesButton.disabled = !ready || !perspectiveInput.value;
 }
+
+function renderIssueAnalysis(state) {
+  issueFlags.replaceChildren();
+  for (const flag of state.flags || []) {
+    const card = document.createElement("article");
+    card.className = "issue-flag";
+    const heading = document.createElement("div");
+    heading.className = "issue-flag-heading";
+    const title = document.createElement("strong");
+    title.textContent = flag.title;
+    const severity = document.createElement("span");
+    severity.className = `severity severity-${flag.severity.toLowerCase()}`;
+    severity.textContent = flag.severity;
+    heading.append(title, severity);
+    const description = document.createElement("p");
+    description.textContent = flag.description;
+    const evidence = document.createElement("blockquote");
+    evidence.textContent = flag.evidence;
+    card.append(heading, description, evidence);
+    for (const ref of flag.references || []) {
+      const link = document.createElement("a");
+      link.className = "page-link issue-page-link";
+      link.href = ref.page_url;
+      link.textContent = `Open page ${ref.page_number}`;
+      link.addEventListener("click", event => {
+        event.preventDefault();
+        openPdfPage(ref.page_url, ref.page_number, card);
+      });
+      card.append(link);
+    }
+    issueFlags.append(card);
+  }
+  extractedValues.textContent = JSON.stringify(state.extracted_values || [], null, 2);
+}
+
+async function pollIssueAnalysis() {
+  const perspective = perspectiveInput.value;
+  while (activeDocumentId && perspective === perspectiveInput.value) {
+    const url = `/documents/${activeDocumentId}/issues?perspective=${encodeURIComponent(perspective)}`;
+    const response = await fetch(url, { headers: headers() });
+    const state = await response.json();
+    if (!response.ok) throw new Error(state.detail || "Could not read issue analysis status");
+    issueStatus.textContent = state.status === "Processing" ? "Reviewing clauses…" :
+      state.status === "Ready" ? `${state.flags.length} issue(s) found for the ${perspective} perspective.` :
+      state.status === "Error" ? `Issue analysis failed: ${state.error || "unknown error"}` : "Preparing issue analysis…";
+    if (state.status === "Ready") {
+      renderIssueAnalysis(state);
+      return;
+    }
+    if (state.status === "Error") return;
+    await new Promise(resolve => setTimeout(resolve, 1500));
+  }
+}
+
+perspectiveInput.addEventListener("change", () => {
+  issueFlags.replaceChildren();
+  extractedValues.textContent = "No values extracted yet.";
+  issueStatus.textContent = perspectiveInput.value ? "Analyze to see risks from your perspective." : "Choose Client or Vendor after the PDF is ready.";
+  analyzeIssuesButton.disabled = !ready || !perspectiveInput.value;
+});
+
+analyzeIssuesButton.addEventListener("click", async () => {
+  if (!activeDocumentId || !ready || !perspectiveInput.value) return;
+  const perspective = perspectiveInput.value;
+  analyzeIssuesButton.disabled = true;
+  issueStatus.textContent = "Starting clause review…";
+  issueFlags.replaceChildren();
+  try {
+    const response = await fetch(`/documents/${activeDocumentId}/issues`, {
+      method: "POST",
+      headers: { ...headers(), "Content-Type": "application/json" },
+      body: JSON.stringify({ perspective }),
+    });
+    const state = await response.json();
+    if (!response.ok) throw new Error(state.detail || "Could not start issue analysis");
+    if (state.status === "Ready") {
+      renderIssueAnalysis(state);
+      issueStatus.textContent = `${state.flags.length} issue(s) found for the ${perspective} perspective.`;
+    } else {
+      await pollIssueAnalysis();
+    }
+  } catch (error) {
+    issueStatus.textContent = error.message;
+  } finally {
+    analyzeIssuesButton.disabled = !ready || !perspectiveInput.value;
+  }
+});
 
 async function openPdfPage(path, page, container) {
   try {
@@ -175,6 +268,10 @@ uploadForm.addEventListener("submit", async event => {
     activeDocumentId = result.document_id;
     summaryPoints.replaceChildren();
     summaryStatus.textContent = "Available when document processing finishes.";
+    perspectiveInput.value = "";
+    issueFlags.replaceChildren();
+    issueStatus.textContent = "Choose Client or Vendor after the PDF is ready.";
+    extractedValues.textContent = "No values extracted yet.";
     documentName.textContent = file.name;
     documentCard.classList.remove("hidden");
     setStatus(result.status);

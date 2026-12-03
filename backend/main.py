@@ -118,6 +118,46 @@ def document_summary(document_id: uuid.UUID, user_id: Annotated[str, Depends(cur
         raise HTTPException(404, "Document not found") from exc
 
 
+class IssueAnalysisRequest(BaseModel):
+    perspective: str
+
+
+@app.post("/documents/{document_id}/issues", status_code=202)
+def start_issue_analysis(
+    document_id: uuid.UUID,
+    payload: IssueAnalysisRequest,
+    background_tasks: BackgroundTasks,
+    user_id: Annotated[str, Depends(current_user_id)],
+):
+    try:
+        state, should_start = rag_pipeline.start_issue_analysis(document_id, user_id, payload.perspective)
+        if should_start:
+            background_tasks.add_task(
+                rag_pipeline.run_issue_analysis, document_id, user_id, payload.perspective.casefold()
+            )
+        return state
+    except rag_pipeline.DocumentNotFound as exc:
+        raise HTTPException(404, "Document not found") from exc
+    except rag_pipeline.DocumentNotReady as exc:
+        raise HTTPException(409, "Document is not Ready") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/documents/{document_id}/issues")
+def issue_analysis_status(
+    document_id: uuid.UUID,
+    perspective: str,
+    user_id: Annotated[str, Depends(current_user_id)],
+):
+    try:
+        return rag_pipeline.get_issue_analysis(document_id, user_id, perspective)
+    except rag_pipeline.DocumentNotFound as exc:
+        raise HTTPException(404, "Document not found") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @app.get("/documents/{document_id}/file")
 def original_pdf(document_id: uuid.UUID, user_id: Annotated[str, Depends(current_user_id)]):
     try:
