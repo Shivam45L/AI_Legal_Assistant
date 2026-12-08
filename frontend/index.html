@@ -62,6 +62,17 @@
           <div id="issueFlags" class="issue-flags"></div>
           <details class="extracted-values"><summary>Extracted clause values</summary><pre id="extractedValues">No values extracted yet.</pre></details>
         </section>
+        <section class="comparison-panel" aria-label="Compare documents">
+          <div class="issue-heading"><div><p class="eyebrow">DOCUMENT COMPARISON</p><h3>Compare two versions</h3></div></div>
+          <div class="comparison-controls">
+            <label class="comparison-select-label">Document A<select id="compareDocumentA" class="text-input"><option value="">Choose a ready document</option></select></label>
+            <label class="comparison-select-label">Document B<select id="compareDocumentB" class="text-input"><option value="">Choose a ready document</option></select></label>
+            <button id="compareButton" class="button button-primary" type="button" disabled>Compare</button>
+            <button id="refreshDocumentsButton" class="button button-secondary" type="button">Refresh list</button>
+          </div>
+          <p id="comparisonStatus" class="summary-status">Upload two documents, then choose both here.</p>
+          <div id="comparisonResults" class="comparison-results"></div>
+        </section>
         <div id="conversation" class="conversation">
           <div class="welcome-card"><div class="sparkle">✦</div><h3>Your document, with sources.</h3><p>Once your PDF is ready, ask about payment, termination, liability, or any other clause.</p></div>
         </div>

@@ -78,6 +78,11 @@ def document_status(document_id: uuid.UUID, user_id: Annotated[str, Depends(curr
         raise HTTPException(404, "Document not found") from exc
 
 
+@app.get("/documents")
+def list_documents(user_id: Annotated[str, Depends(current_user_id)]):
+    return rag_pipeline.list_documents(user_id)
+
+
 class Question(BaseModel):
     question: str
     document_id: uuid.UUID
@@ -156,6 +161,46 @@ def issue_analysis_status(
         raise HTTPException(404, "Document not found") from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+class DocumentComparisonRequest(BaseModel):
+    document_a_id: uuid.UUID
+    document_b_id: uuid.UUID
+
+
+@app.post("/comparisons", status_code=202)
+def start_comparison(
+    payload: DocumentComparisonRequest,
+    background_tasks: BackgroundTasks,
+    user_id: Annotated[str, Depends(current_user_id)],
+):
+    try:
+        state, should_start = rag_pipeline.start_document_comparison(
+            payload.document_a_id, payload.document_b_id, user_id
+        )
+        if should_start:
+            background_tasks.add_task(
+                rag_pipeline.run_document_comparison,
+                uuid.UUID(state["comparison_id"]), user_id,
+            )
+        return state
+    except rag_pipeline.DocumentNotFound as exc:
+        raise HTTPException(404, "Both documents must belong to this user") from exc
+    except rag_pipeline.DocumentNotReady as exc:
+        raise HTTPException(409, "Both documents must be Ready before comparison") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/comparisons/{comparison_id}")
+def comparison_status(
+    comparison_id: uuid.UUID,
+    user_id: Annotated[str, Depends(current_user_id)],
+):
+    try:
+        return rag_pipeline.get_document_comparison(comparison_id, user_id)
+    except rag_pipeline.DocumentNotFound as exc:
+        raise HTTPException(404, "Comparison not found") from exc
 
 
 @app.get("/documents/{document_id}/file")

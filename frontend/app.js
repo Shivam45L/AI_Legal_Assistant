@@ -18,9 +18,17 @@ const analyzeIssuesButton = document.querySelector("#analyzeIssuesButton");
 const issueStatus = document.querySelector("#issueStatus");
 const issueFlags = document.querySelector("#issueFlags");
 const extractedValues = document.querySelector("#extractedValues");
+const compareDocumentA = document.querySelector("#compareDocumentA");
+const compareDocumentB = document.querySelector("#compareDocumentB");
+const compareButton = document.querySelector("#compareButton");
+const refreshDocumentsButton = document.querySelector("#refreshDocumentsButton");
+const comparisonStatus = document.querySelector("#comparisonStatus");
+const comparisonResults = document.querySelector("#comparisonResults");
 
 let activeDocumentId = null;
+let activeComparisonId = null;
 let ready = false;
+let knownDocuments = [];
 
 function headers() {
   return { "X-User-ID": userIdInput.value.trim() };
@@ -37,6 +45,148 @@ function setStatus(status) {
   summarizeButton.disabled = !ready;
   analyzeIssuesButton.disabled = !ready || !perspectiveInput.value;
 }
+
+function updateCompareButton() {
+  const byId = new Map(knownDocuments.map(document => [document.document_id, document]));
+  const a = byId.get(compareDocumentA.value);
+  const b = byId.get(compareDocumentB.value);
+  compareButton.disabled = !a || !b || a.document_id === b.document_id || a.status !== "Ready" || b.status !== "Ready";
+}
+
+async function refreshDocuments() {
+  const previousA = compareDocumentA.value;
+  const previousB = compareDocumentB.value;
+  try {
+    const response = await fetch("/documents", { headers: headers() });
+    const documents = await response.json();
+    if (!response.ok) throw new Error(documents.detail || "Could not load documents");
+    knownDocuments = documents;
+    for (const select of [compareDocumentA, compareDocumentB]) {
+      const previous = select === compareDocumentA ? previousA : previousB;
+      select.replaceChildren(new Option("Choose a ready document", ""));
+      for (const document of knownDocuments) {
+        const option = new Option(`${document.filename} (${document.status})`, document.document_id);
+        option.disabled = document.status !== "Ready";
+        select.add(option);
+      }
+      if (knownDocuments.some(document => document.document_id === previous)) select.value = previous;
+    }
+    comparisonStatus.textContent = knownDocuments.length < 2
+      ? "Upload two documents to compare them."
+      : "Choose two Ready documents. Document A is compared against Document B.";
+    updateCompareButton();
+  } catch (error) {
+    comparisonStatus.textContent = error.message;
+    compareButton.disabled = true;
+  }
+}
+
+compareDocumentA.addEventListener("change", updateCompareButton);
+compareDocumentB.addEventListener("change", updateCompareButton);
+refreshDocumentsButton.addEventListener("click", refreshDocuments);
+userIdInput.addEventListener("change", refreshDocuments);
+
+function renderComparison(state) {
+  comparisonResults.replaceChildren();
+  for (const result of state.results || []) {
+    const card = document.createElement("article");
+    card.className = `comparison-result comparison-${result.status}`;
+    const heading = document.createElement("div");
+    heading.className = "comparison-result-heading";
+    const title = document.createElement("strong");
+    title.textContent = result.title;
+    const badge = document.createElement("span");
+    badge.className = `change-badge change-${result.status}`;
+    badge.textContent = result.status;
+    heading.append(title, badge);
+    const summary = document.createElement("p");
+    summary.textContent = result.summary;
+    const favors = document.createElement("p");
+    favors.className = "comparison-favors";
+    favors.textContent = `Favors: ${result.who_favors || "unclear"}${result.reason ? ` — ${result.reason}` : ""}`;
+    card.append(heading, summary, favors);
+
+    for (const [side, ref] of [["A", result.document_a_clause], ["B", result.document_b_clause]]) {
+      const source = document.createElement("div");
+      source.className = "comparison-source";
+      const label = document.createElement("span");
+      const documentId = side === "A" ? state.document_a_id : state.document_b_id;
+      const selected = knownDocuments.find(item => item.document_id === documentId);
+      label.textContent = `${side}: ${selected ? selected.filename : `Document ${side}`}`;
+      source.append(label);
+      if (ref) {
+        const link = document.createElement("a");
+        link.className = "page-link";
+        link.href = ref.page_url;
+        link.textContent = `Open page ${ref.page_number}`;
+        link.addEventListener("click", event => {
+          event.preventDefault();
+          openPdfPage(ref.page_url, ref.page_number, card);
+        });
+        const excerpt = document.createElement("details");
+        const summaryLabel = document.createElement("summary");
+        summaryLabel.textContent = "Clause text";
+        const clauseText = document.createElement("p");
+        clauseText.textContent = ref.text;
+        excerpt.append(summaryLabel, clauseText);
+        source.append(link, excerpt);
+      } else {
+        const absent = document.createElement("span");
+        absent.className = "comparison-absent";
+        absent.textContent = "No matching clause";
+        source.append(absent);
+      }
+      card.append(source);
+    }
+    comparisonResults.append(card);
+  }
+}
+
+async function pollComparison(comparisonId) {
+  while (activeComparisonId === comparisonId) {
+    const response = await fetch(`/comparisons/${comparisonId}`, { headers: headers() });
+    const state = await response.json();
+    if (!response.ok) throw new Error(state.detail || "Could not get comparison status");
+    if (state.status === "Ready") {
+      comparisonStatus.textContent = `Comparison ready: ${state.results.length} clause result(s).`;
+      renderComparison(state);
+      return;
+    }
+    if (state.status === "Error") throw new Error(state.error || "Comparison failed");
+    comparisonStatus.textContent = "Comparing matched clauses…";
+    await new Promise(resolve => setTimeout(resolve, 1500));
+  }
+}
+
+compareButton.addEventListener("click", async () => {
+  if (compareButton.disabled) return;
+  comparisonResults.replaceChildren();
+  comparisonStatus.textContent = "Starting comparison…";
+  compareButton.disabled = true;
+  try {
+    const response = await fetch("/comparisons", {
+      method: "POST",
+      headers: { ...headers(), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        document_a_id: compareDocumentA.value,
+        document_b_id: compareDocumentB.value,
+      }),
+    });
+    const state = await response.json();
+    if (!response.ok) throw new Error(state.detail || "Could not start comparison");
+    activeComparisonId = state.comparison_id;
+    if (state.status === "Ready") {
+      comparisonStatus.textContent = `Comparison ready: ${state.results.length} clause result(s).`;
+      renderComparison(state);
+    } else {
+      await pollComparison(activeComparisonId);
+    }
+  } catch (error) {
+    comparisonStatus.textContent = error.message;
+  } finally {
+    updateCompareButton();
+  }
+});
 
 function renderIssueAnalysis(state) {
   issueFlags.replaceChildren();
@@ -278,6 +428,7 @@ uploadForm.addEventListener("submit", async event => {
     conversation.replaceChildren();
     addMessage(`I’m processing “${file.name}”. You can ask questions when it is ready.`, "assistant");
     await updateStatus();
+    await refreshDocuments();
   } catch (error) {
     uploadMessage.textContent = error.message;
     uploadMessage.classList.add("error");
@@ -334,3 +485,5 @@ questionInput.addEventListener("input", () => {
   questionInput.style.height = "auto";
   questionInput.style.height = `${Math.min(questionInput.scrollHeight, 100)}px`;
 });
+
+refreshDocuments();
