@@ -24,6 +24,12 @@ const compareButton = document.querySelector("#compareButton");
 const refreshDocumentsButton = document.querySelector("#refreshDocumentsButton");
 const comparisonStatus = document.querySelector("#comparisonStatus");
 const comparisonResults = document.querySelector("#comparisonResults");
+const documentsList = document.querySelector("#documentsList");
+const documentSearch = document.querySelector("#documentSearch");
+const documentCountLabel = document.querySelector("#documentCountLabel");
+const totalDocuments = document.querySelector("#totalDocuments");
+const readyDocuments = document.querySelector("#readyDocuments");
+const processingDocuments = document.querySelector("#processingDocuments");
 
 let activeDocumentId = null;
 let activeComparisonId = null;
@@ -61,6 +67,10 @@ async function refreshDocuments() {
     const documents = await response.json();
     if (!response.ok) throw new Error(documents.detail || "Could not load documents");
     knownDocuments = documents;
+    totalDocuments.textContent = String(knownDocuments.length);
+    readyDocuments.textContent = String(knownDocuments.filter(document => document.status === "Ready").length);
+    processingDocuments.textContent = String(knownDocuments.filter(document => document.status === "Processing").length);
+    renderDocuments();
     for (const select of [compareDocumentA, compareDocumentB]) {
       const previous = select === compareDocumentA ? previousA : previousB;
       select.replaceChildren(new Option("Choose a ready document", ""));
@@ -81,10 +91,90 @@ async function refreshDocuments() {
   }
 }
 
+function renderDocuments() {
+  const query = documentSearch.value.trim().toLowerCase();
+  const visibleDocuments = knownDocuments.filter(document => document.filename.toLowerCase().includes(query));
+  documentsList.replaceChildren();
+  documentCountLabel.textContent = `${visibleDocuments.length} ${visibleDocuments.length === 1 ? "file" : "files"}`;
+  if (!visibleDocuments.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    const icon = document.createElement("span");
+    icon.className = "empty-icon";
+    icon.textContent = "▤";
+    const title = document.createElement("strong");
+    title.textContent = knownDocuments.length ? "No matching documents" : "No documents yet";
+    const description = document.createElement("p");
+    description.textContent = knownDocuments.length ? "Try another file name." : "Upload a PDF to begin your review.";
+    empty.append(icon, title, description);
+    documentsList.append(empty);
+    return;
+  }
+
+  for (const item of visibleDocuments) {
+    const row = document.createElement("article");
+    row.className = `document-row${item.document_id === activeDocumentId ? " is-active" : ""}`;
+    const fileIcon = document.createElement("span");
+    fileIcon.className = "file-icon";
+    fileIcon.textContent = "PDF";
+    const details = document.createElement("div");
+    details.className = "document-details";
+    const name = document.createElement("strong");
+    name.textContent = item.filename;
+    details.append(name);
+    const statusWrap = document.createElement("span");
+    statusWrap.className = `status-label ${item.status.toLowerCase()}`;
+    statusWrap.textContent = item.status;
+    const select = document.createElement("button");
+    select.className = "select-document";
+    select.type = "button";
+    select.textContent = item.document_id === activeDocumentId ? "Selected" : "Open";
+    select.setAttribute("aria-label", `Select ${item.filename}`);
+    select.addEventListener("click", () => selectDocument(item));
+    row.append(fileIcon, details, statusWrap, select);
+    documentsList.append(row);
+  }
+}
+
+function selectDocument(item) {
+  activeDocumentId = item.document_id;
+  documentName.textContent = item.filename;
+  documentCard.classList.remove("hidden");
+  setStatus(item.status);
+  summaryStatus.textContent = "Summarize this selected document when ready.";
+  summaryPoints.replaceChildren();
+  issueFlags.replaceChildren();
+  extractedValues.textContent = "No values extracted yet.";
+  issueStatus.textContent = "Choose Client or Vendor, then review risks.";
+  conversation.replaceChildren();
+  addMessage(`“${item.filename}” is selected. Ask a question or choose a review tool.`, "assistant");
+  uploadMessage.textContent = item.status === "Ready" ? "Ready for review." : "Document processing is in progress.";
+  uploadMessage.classList.remove("error");
+  renderDocuments();
+  if (item.status === "Processing") updateStatus();
+}
+
 compareDocumentA.addEventListener("change", updateCompareButton);
 compareDocumentB.addEventListener("change", updateCompareButton);
 refreshDocumentsButton.addEventListener("click", refreshDocuments);
-userIdInput.addEventListener("change", refreshDocuments);
+documentSearch.addEventListener("input", renderDocuments);
+userIdInput.addEventListener("change", () => {
+  activeDocumentId = null;
+  ready = false;
+  documentCard.classList.add("hidden");
+  askButton.disabled = true;
+  summarizeButton.disabled = true;
+  analyzeIssuesButton.disabled = true;
+  refreshDocuments();
+});
+
+document.querySelectorAll(".nav-link").forEach(link => {
+  link.addEventListener("click", () => {
+    document.querySelectorAll(".nav-link").forEach(item => item.classList.remove("active"));
+    link.classList.add("active");
+    document.querySelector("#pageTitle").textContent = link.textContent.trim();
+  });
+});
 
 function renderComparison(state) {
   comparisonResults.replaceChildren();
@@ -378,11 +468,13 @@ async function updateStatus() {
       setStatus(document.status);
       if (document.status === "Ready") {
         uploadMessage.textContent = "Your document is ready for questions.";
+        refreshDocuments();
         return;
       }
       if (document.status === "Error") {
         uploadMessage.textContent = "The PDF could not be processed.";
         uploadMessage.classList.add("error");
+        refreshDocuments();
         return;
       }
     } catch (error) {
@@ -425,6 +517,7 @@ uploadForm.addEventListener("submit", async event => {
     documentName.textContent = file.name;
     documentCard.classList.remove("hidden");
     setStatus(result.status);
+    await refreshDocuments();
     conversation.replaceChildren();
     addMessage(`I’m processing “${file.name}”. You can ask questions when it is ready.`, "assistant");
     await updateStatus();
