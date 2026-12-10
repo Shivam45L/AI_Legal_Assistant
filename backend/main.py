@@ -1,16 +1,19 @@
 """FastAPI routes that connect the frontend to the RAG pipeline."""
 
 from contextlib import asynccontextmanager
+import os
 from pathlib import Path
 from typing import Annotated
 import uuid
 
-from fastapi import BackgroundTasks, Depends, FastAPI, File, Header, HTTPException, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi import BackgroundTasks, Body, Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
-from . import rag_pipeline
+from . import auth, rag_pipeline
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
@@ -25,15 +28,121 @@ app = FastAPI(title="Legal PDF RAG pipeline", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
 
 
-def current_user_id(x_user_id: Annotated[str, Header()]) -> str:
-    """Replace this demo identity handoff with your authenticated login session."""
-    if not x_user_id.strip():
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true").strip().lower() != "false"
+
+
+def current_user_id(request: Request) -> str:
+    """Resolve the user only from a valid, unexpired session cookie."""
+    identifier = auth.get_session_identifier(request.cookies.get(auth.SESSION_COOKIE_NAME))
+    if not identifier:
         raise HTTPException(401, "Login required")
-    return x_user_id
+    return identifier
+
+
+def set_session_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        key=auth.SESSION_COOKIE_NAME,
+        value=token,
+        max_age=auth.SESSION_MAX_AGE_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=COOKIE_SECURE,
+        path="/",
+    )
+
+
+def clear_session_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key=auth.SESSION_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=COOKIE_SECURE,
+    )
+
+
+def require_page_session(request: Request) -> bool:
+    return auth.get_session_identifier(request.cookies.get(auth.SESSION_COOKIE_NAME)) is not None
+
+
+@app.get("/login", include_in_schema=False)
+def login_page():
+    return FileResponse(FRONTEND_DIR / "login.html")
+
+
+@app.get("/signup", include_in_schema=False)
+def signup_page():
+    return FileResponse(FRONTEND_DIR / "signup.html")
+
+
+@app.post("/auth/signup", status_code=201)
+def signup(payload: Annotated[dict, Body()]):
+    raw_identifier = payload.get("identifier")
+    password = payload.get("password")
+    if not isinstance(raw_identifier, str):
+        raise HTTPException(422, "Enter a username or email address.")
+    if not isinstance(password, str) or len(password) < 8:
+        raise HTTPException(422, "Password must be at least 8 characters.")
+    try:
+        identifier = auth.normalize_identifier(raw_identifier)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    with rag_pipeline.SessionLocal() as db:
+        user_exists = db.scalar(select(auth.User.identifier).where(auth.User.identifier == identifier))
+        owns_documents = db.scalar(select(rag_pipeline.Document.id).where(
+            rag_pipeline.Document.user_id == identifier
+        ).limit(1))
+        if user_exists or owns_documents:
+            raise HTTPException(409, "Username or email not available")
+        db.add(auth.User(identifier=identifier, password_hash=auth.hash_password(password)))
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(409, "Username or email not available") from exc
+
+    token, _ = auth.create_session(identifier)
+    response = JSONResponse(status_code=201, content={"message": "Account created"})
+    set_session_cookie(response, token)
+    return response
+
+
+@app.post("/auth/login")
+def login(payload: Annotated[dict, Body()]):
+    raw_identifier = payload.get("identifier")
+    password = payload.get("password")
+    identifier = None
+    if isinstance(raw_identifier, str):
+        try:
+            identifier = auth.normalize_identifier(raw_identifier)
+        except ValueError:
+            pass
+    user = None
+    if identifier and isinstance(password, str):
+        with rag_pipeline.SessionLocal() as db:
+            user = db.get(auth.User, identifier)
+    if not user or not isinstance(password, str) or not auth.verify_password(user.password_hash, password):
+        raise HTTPException(401, "Invalid username/email or password")
+
+    token, _ = auth.create_session(user.identifier)
+    response = JSONResponse(content={"message": "Logged in"})
+    set_session_cookie(response, token)
+    return response
+
+
+@app.post("/auth/logout")
+def logout(request: Request):
+    auth.delete_session(request.cookies.get(auth.SESSION_COOKIE_NAME))
+    response = JSONResponse(content={"message": "Logged out"})
+    clear_session_cookie(response)
+    return response
 
 
 @app.get("/")
-def home():
+def home(request: Request):
+    if not require_page_session(request):
+        return RedirectResponse("/login", status_code=303)
     return FileResponse(FRONTEND_DIR / "index.html")
 
 
@@ -43,8 +152,10 @@ def home():
 @app.get("/legal-assistant", include_in_schema=False)
 @app.get("/risk-assessment", include_in_schema=False)
 @app.get("/document-comparison", include_in_schema=False)
-def frontend_page():
-    """Serve the frontend shell for each feature-specific UI route."""
+def frontend_page(request: Request):
+    """Serve protected feature pages only to a signed-in user."""
+    if not require_page_session(request):
+        return RedirectResponse("/login", status_code=303)
     return FileResponse(FRONTEND_DIR / "index.html")
 
 

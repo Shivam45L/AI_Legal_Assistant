@@ -1,4 +1,3 @@
-const userIdInput = document.querySelector("#userId");
 const uploadForm = document.querySelector("#uploadForm");
 const fileInput = document.querySelector("#pdfFile");
 const questionForm = document.querySelector("#questionForm");
@@ -30,12 +29,12 @@ const documentCountLabel = document.querySelector("#documentCountLabel");
 const totalDocuments = document.querySelector("#totalDocuments");
 const readyDocuments = document.querySelector("#readyDocuments");
 const processingDocuments = document.querySelector("#processingDocuments");
+const logoutButton = document.querySelector("#logoutButton");
 
 let activeDocumentId = null;
 let activeComparisonId = null;
 let ready = false;
 let knownDocuments = [];
-const USER_STORAGE_KEY = "lexai.workspaceUserId";
 const DOCUMENT_STORAGE_KEY = "lexai.activeDocumentId";
 
 function readSetting(key) {
@@ -50,8 +49,22 @@ function removeSetting(key) {
   try { localStorage.removeItem(key); } catch { /* storage may be disabled */ }
 }
 
-function headers() {
-  return { "X-User-ID": userIdInput.value.trim() };
+function clearLexaiStorage() {
+  try {
+    for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+      const key = localStorage.key(index);
+      if (key && key.startsWith("lexai.")) localStorage.removeItem(key);
+    }
+  } catch { /* storage may be disabled */ }
+}
+
+async function apiFetch(...args) {
+  const response = await fetch(...args);
+  if (response.status === 401) {
+    clearLexaiStorage();
+    window.location.replace("/login");
+  }
+  return response;
 }
 
 function setStatus(status) {
@@ -77,7 +90,7 @@ async function refreshDocuments() {
   const previousA = compareDocumentA.value || readSetting("lexai.compareDocumentA") || "";
   const previousB = compareDocumentB.value || readSetting("lexai.compareDocumentB") || "";
   try {
-    const response = await fetch("/documents", { headers: headers() });
+    const response = await apiFetch("/documents");
     const documents = await response.json();
     if (!response.ok) throw new Error(documents.detail || "Could not load documents");
     knownDocuments = documents;
@@ -186,18 +199,6 @@ compareDocumentB.addEventListener("change", () => {
 });
 refreshDocumentsButton.addEventListener("click", refreshDocuments);
 documentSearch.addEventListener("input", renderDocuments);
-userIdInput.addEventListener("change", () => {
-  saveSetting(USER_STORAGE_KEY, userIdInput.value.trim() || "demo-user");
-  activeDocumentId = null;
-  removeSetting(DOCUMENT_STORAGE_KEY);
-  ready = false;
-  activeDocumentContext.classList.add("hidden");
-  askButton.disabled = true;
-  summarizeButton.disabled = true;
-  analyzeIssuesButton.disabled = true;
-  refreshDocuments();
-});
-
 const pageRoutes = {
   "/": { view: "dashboardPage", title: "Dashboard", dashboard: true },
   "/dashboard": { view: "dashboardPage", title: "Dashboard", dashboard: true },
@@ -225,13 +226,13 @@ function activateCurrentView() {
     else link.removeAttribute("aria-current");
   });
   document.querySelector("#pageTitle").textContent = route.title;
+  logoutButton.hidden = !route.dashboard;
   document.title = `${route.title} — LexAI`;
   document.body.classList.toggle("dashboard-route", Boolean(route.dashboard));
   return true;
 }
 
 async function initializePage() {
-  userIdInput.value = readSetting(USER_STORAGE_KEY) || "demo-user";
   perspectiveInput.value = readSetting("lexai.perspective") || "";
   if (!activateCurrentView()) return;
   await refreshDocuments();
@@ -239,7 +240,7 @@ async function initializePage() {
   const savedDocumentId = readSetting(DOCUMENT_STORAGE_KEY);
   if (!savedDocumentId) return;
   try {
-    const response = await fetch(`/documents/${savedDocumentId}`, { headers: headers() });
+    const response = await apiFetch(`/documents/${savedDocumentId}`);
     if (!response.ok) throw new Error("Saved document selection is unavailable");
     const savedDocument = await response.json();
     activeDocumentId = savedDocument.document_id;
@@ -262,7 +263,7 @@ async function restoreCurrentPageData() {
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
   if (path === "/document-analysis" && activeDocumentId && ready) {
     try {
-      const response = await fetch(`/documents/${activeDocumentId}/summary`, { headers: headers() });
+      const response = await apiFetch(`/documents/${activeDocumentId}/summary`);
       const state = await response.json();
       if (!response.ok) throw new Error(state.detail || "Could not load saved summary");
       if (state.status === "Ready") {
@@ -280,7 +281,7 @@ async function restoreCurrentPageData() {
 
   if (path === "/risk-assessment" && activeDocumentId && ready && perspectiveInput.value) {
     try {
-      const response = await fetch(`/documents/${activeDocumentId}/issues?perspective=${encodeURIComponent(perspectiveInput.value)}`, { headers: headers() });
+      const response = await apiFetch(`/documents/${activeDocumentId}/issues?perspective=${encodeURIComponent(perspectiveInput.value)}`);
       const state = await response.json();
       if (!response.ok) throw new Error(state.detail || "Could not load saved risk review");
       if (state.status === "Ready") {
@@ -300,7 +301,7 @@ async function restoreCurrentPageData() {
     const comparisonId = readSetting("lexai.activeComparisonId");
     if (!comparisonId) return;
     try {
-      const response = await fetch(`/comparisons/${comparisonId}`, { headers: headers() });
+      const response = await apiFetch(`/comparisons/${comparisonId}`);
       const state = await response.json();
       if (!response.ok) throw new Error(state.detail || "Could not load saved comparison");
       if (state.document_a_id !== compareDocumentA.value || state.document_b_id !== compareDocumentB.value) return;
@@ -377,7 +378,7 @@ function renderComparison(state) {
 
 async function pollComparison(comparisonId) {
   while (activeComparisonId === comparisonId) {
-    const response = await fetch(`/comparisons/${comparisonId}`, { headers: headers() });
+    const response = await apiFetch(`/comparisons/${comparisonId}`);
     const state = await response.json();
     if (!response.ok) throw new Error(state.detail || "Could not get comparison status");
     if (state.status === "Ready") {
@@ -397,9 +398,9 @@ compareButton.addEventListener("click", async () => {
   comparisonStatus.textContent = "Starting comparison…";
   compareButton.disabled = true;
   try {
-    const response = await fetch("/comparisons", {
+    const response = await apiFetch("/comparisons", {
       method: "POST",
-      headers: { ...headers(), "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         document_a_id: compareDocumentA.value,
         document_b_id: compareDocumentB.value,
@@ -467,7 +468,7 @@ async function pollIssueAnalysis() {
   const perspective = perspectiveInput.value;
   while (activeDocumentId && perspective === perspectiveInput.value) {
     const url = `/documents/${activeDocumentId}/issues?perspective=${encodeURIComponent(perspective)}`;
-    const response = await fetch(url, { headers: headers() });
+    const response = await apiFetch(url);
     const state = await response.json();
     if (!response.ok) throw new Error(state.detail || "Could not read issue analysis status");
     issueStatus.textContent = state.status === "Processing" ? "Reviewing clauses…" :
@@ -497,9 +498,9 @@ analyzeIssuesButton.addEventListener("click", async () => {
   issueStatus.textContent = "Starting clause review…";
   issueFlags.replaceChildren();
   try {
-    const response = await fetch(`/documents/${activeDocumentId}/issues`, {
+    const response = await apiFetch(`/documents/${activeDocumentId}/issues`, {
       method: "POST",
-      headers: { ...headers(), "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ perspective }),
     });
     const state = await response.json();
@@ -519,7 +520,7 @@ analyzeIssuesButton.addEventListener("click", async () => {
 
 async function openPdfPage(path, page, container) {
   try {
-    const response = await fetch(path, { headers: headers() });
+    const response = await apiFetch(path);
     if (!response.ok) throw new Error("Could not open the source PDF");
     const blobUrl = URL.createObjectURL(await response.blob());
     window.open(`${blobUrl}#page=${page}`, "_blank", "noopener");
@@ -556,7 +557,7 @@ function renderSummary(points) {
 
 async function pollSummary() {
   while (activeDocumentId) {
-    const response = await fetch(`/documents/${activeDocumentId}/summary`, { headers: headers() });
+    const response = await apiFetch(`/documents/${activeDocumentId}/summary`);
     const state = await response.json();
     if (!response.ok) throw new Error(state.detail || "Could not read summary status");
     summaryStatus.textContent = state.status === "Processing" ? "Summarizing clauses…" :
@@ -577,9 +578,7 @@ summarizeButton.addEventListener("click", async () => {
   summaryStatus.textContent = "Starting clause summaries…";
   summaryPoints.replaceChildren();
   try {
-    const response = await fetch(`/documents/${activeDocumentId}/summary`, {
-      method: "POST", headers: headers(),
-    });
+    const response = await apiFetch(`/documents/${activeDocumentId}/summary`, { method: "POST" });
     const state = await response.json();
     if (!response.ok) throw new Error(state.detail || "Could not start summarization");
     if (state.status === "Ready") {
@@ -614,7 +613,7 @@ function addMessage(text, role) {
 async function updateStatus() {
   while (activeDocumentId) {
     try {
-      const response = await fetch(`/documents/${activeDocumentId}`, { headers: headers() });
+      const response = await apiFetch(`/documents/${activeDocumentId}`);
       if (!response.ok) throw new Error("Could not get document status");
       const document = await response.json();
       setStatus(document.status);
@@ -642,12 +641,6 @@ uploadForm.addEventListener("submit", async event => {
   event.preventDefault();
   const file = fileInput.files[0];
   if (!file) return;
-  if (!userIdInput.value.trim()) {
-    uploadMessage.textContent = "Enter your user ID first.";
-    uploadMessage.classList.add("error");
-    return;
-  }
-
   const button = uploadForm.querySelector("button");
   button.disabled = true;
   uploadMessage.classList.remove("error");
@@ -656,7 +649,7 @@ uploadForm.addEventListener("submit", async event => {
   form.append("file", file);
 
   try {
-    const response = await fetch("/documents", { method: "POST", headers: headers(), body: form });
+    const response = await apiFetch("/documents", { method: "POST", body: form });
     const result = await response.json();
     if (!response.ok) throw new Error(result.detail || "Upload failed");
     activeDocumentId = result.document_id;
@@ -691,9 +684,9 @@ questionForm.addEventListener("submit", async event => {
   askButton.disabled = true;
 
   try {
-    const response = await fetch("/questions", {
+    const response = await apiFetch("/questions", {
       method: "POST",
-      headers: { ...headers(), "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ document_id: activeDocumentId, question }),
     });
     const result = await response.json();
@@ -729,6 +722,15 @@ questionForm.addEventListener("submit", async event => {
 questionInput.addEventListener("input", () => {
   questionInput.style.height = "auto";
   questionInput.style.height = `${Math.min(questionInput.scrollHeight, 100)}px`;
+});
+
+logoutButton.addEventListener("click", async () => {
+  logoutButton.disabled = true;
+  clearLexaiStorage();
+  try {
+    await fetch("/auth/logout", { method: "POST" });
+  } catch { /* navigate to login even if the logout request cannot connect */ }
+  window.location.replace("/login");
 });
 
 initializePage();

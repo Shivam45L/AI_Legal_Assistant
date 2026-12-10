@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Log in — LexAI</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body class="auth-page">
+  <main class="auth-shell">
+    <a class="brand auth-brand" href="/login" aria-label="LexAI"><span class="brand-mark">L</span><span class="brand-copy"><strong>LexAI</strong><small>Legal document workspace</small></span></a>
+    <section class="auth-card" aria-labelledby="authTitle">
+      <p class="eyebrow">WELCOME BACK</p>
+      <h1 id="authTitle">Log in to LexAI</h1>
+      <p class="auth-description">Continue reviewing your legal documents.</p>
+      <form id="loginForm" class="auth-form">
+        <label for="identifier">Username or email</label>
+        <input id="identifier" name="identifier" class="text-input" autocomplete="username" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" class="text-input" type="password" autocomplete="current-password" required>
+        <p id="authError" class="auth-error" role="alert" aria-live="polite"></p>
+        <button id="submitButton" class="button button-primary full-width" type="submit">Log in</button>
+      </form>
+      <p class="auth-switch">New to LexAI? <a href="/signup">Create an account</a></p>
+    </section>
+  </main>
+  <script src="/static/login.js"></script>
+</body>
+</html>

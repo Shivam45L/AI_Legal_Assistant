@@ -20,13 +20,12 @@
         <a class="nav-link" data-route="/document-comparison" href="/document-comparison"><span class="nav-symbol">⇄</span><span>Compare documents</span></a>
       </nav>
       <div class="sidebar-note"><span class="note-mark">i</span><p>Choose a document to enable its review tools. Source pages stay one click away.</p></div>
-      <div class="user-scope"><label for="userId">Workspace user ID</label><input id="userId" class="text-input" value="demo-user" autocomplete="off"><small>Used to scope documents in this demo.</small></div>
     </aside>
 
     <main class="main-content">
       <header class="topbar">
         <div><p class="eyebrow">LEGAL DOCUMENT INTELLIGENCE</p><h1 id="pageTitle">Dashboard</h1></div>
-        <div class="topbar-right"><span id="activeDocumentContext" class="active-document-context hidden"><span id="statusDot" class="status-dot"></span><strong id="documentName">No document selected</strong><span id="documentStatus">Select a document</span></span></div>
+        <div class="topbar-right"><span id="activeDocumentContext" class="active-document-context hidden"><span id="statusDot" class="status-dot"></span><strong id="documentName">No document selected</strong><span id="documentStatus">Select a document</span></span><button id="logoutButton" class="button button-quiet logout-button" type="button" hidden>Log out</button></div>
       </header>
       <div class="stats-strip" aria-label="Document counts"><span><strong id="totalDocuments">0</strong> documents</span><span><strong id="readyDocuments">0</strong> ready</span><span><strong id="processingDocuments">0</strong> processing</span></div>
 
