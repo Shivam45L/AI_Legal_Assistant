@@ -37,6 +37,17 @@ def home():
     return FileResponse(FRONTEND_DIR / "index.html")
 
 
+@app.get("/dashboard", include_in_schema=False)
+@app.get("/my-documents", include_in_schema=False)
+@app.get("/document-analysis", include_in_schema=False)
+@app.get("/legal-assistant", include_in_schema=False)
+@app.get("/risk-assessment", include_in_schema=False)
+@app.get("/document-comparison", include_in_schema=False)
+def frontend_page():
+    """Serve the frontend shell for each feature-specific UI route."""
+    return FileResponse(FRONTEND_DIR / "index.html")
+
+
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon():
     """Serve a small brand mark for browsers that request /favicon.ico."""

@@ -1248,3 +1248,103 @@ textarea::placeholder{
 }
 
 
+
+/* Readability, shared cards, keyboard focus, and compact dashboard metrics */
+:root{
+  --card-radius:11px;
+  --card-border:#e2e9e3;
+}
+body{font-size:14px;line-height:1.5}
+.nav-label,.eyebrow{font-size:11px}
+.brand-copy small,.sidebar-note p,.user-scope small{font-size:12px}
+.nav-link{font-size:13px}
+.user-scope label,.control-label{font-size:12px}
+.topbar h1{font-size:22px}
+.welcome-row h2{font-size:26px}
+.welcome-row p:not(.eyebrow){font-size:14px}
+.stats-strip{display:flex;align-items:center;gap:20px;min-height:38px;padding:5px 1px 1px;color:#748178;font-size:12px}
+.stats-strip span{display:inline-flex;align-items:baseline;gap:5px}
+.stats-strip strong{color:#35443a;font-size:14px}
+.active-document-context{display:inline-flex;align-items:center;gap:8px;max-width:360px;padding:7px 10px;border:1px solid var(--card-border);border-radius:20px;background:#fff;color:#6d7a71;font-size:12px}
+.active-document-context.hidden{display:none!important}
+.active-document-context strong{max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#35443a;font-size:12px}
+.active-document-context #documentStatus{white-space:nowrap}
+.panel,.feature-panel,.summary-point,.issue-flag,.comparison-result{border:1px solid var(--card-border);border-radius:var(--card-radius);box-shadow:none}
+.panel,.feature-panel{padding:18px;background:#fff}
+.summary-point,.issue-flag,.comparison-result{padding:14px;background:#fbfcfb}
+.panel-heading h2,.section-heading h2,.assistant-head h2{font-size:17px}
+.panel-subtitle,.section-heading>div>p:not(.eyebrow){font-size:12px}
+.button{font-size:12px}
+.text-input{font-size:13px}
+.document-details strong{font-size:14px}
+.document-details span,.status-label{font-size:12px}
+.search-box input{font-size:13px}
+.count-label{font-size:11px}
+.empty-state strong{font-size:14px}
+.empty-state p,.file-pick strong{font-size:12px}
+.file-pick span:last-child,.upload-footnote p,.message{font-size:12px}
+.section-heading{margin:22px 0 12px}
+.feature-heading .eyebrow{font-size:11px}
+.feature-heading h3{font-size:16px}
+.feature-description,.summary-status{font-size:13px}
+.summary-point p,.issue-flag>p,.comparison-result>p{font-size:13px}
+.summary-refs,.issue-page-link{font-size:12px}
+.control-label,.comparison-select-label{font-size:12px}
+.issue-flag-heading,.comparison-result-heading{font-size:13px}
+.severity,.change-badge{font-size:11px}
+.extracted-values{font-size:12px}
+.assistant-head h2{font-size:18px}
+.assistant-head .panel-subtitle{font-size:12px}
+.conversation{min-height:175px}
+.welcome-card h3{font-size:14px}
+.welcome-card p{font-size:12px}
+.message-label{font-size:11px}
+.bubble{font-size:14px}
+.citation{font-size:12px}
+.page-link,.comparison-source{font-size:12px}
+.comparison-select-label .text-input{font-size:13px}
+.comparison-source details p{font-size:12px}
+.footnote,.page-footer{font-size:11px}
+:where(a,button,input,select,textarea,[tabindex]):focus-visible{outline:2px solid #287459;outline-offset:2px}
+.document-row:focus-within{outline:2px solid #287459;outline-offset:2px;border-radius:9px}
+@media(max-width:760px){
+  .nav-link{font-size:12px}
+  .topbar h1{font-size:19px}
+  .welcome-row h2{font-size:23px}
+  .stats-strip{gap:13px;flex-wrap:wrap}
+  .active-document-context{max-width:250px}
+  .active-document-context strong{max-width:100px}
+  .document-details strong{font-size:13px}
+}
+.file-icon{font-size:11px}
+.upload-footnote span{font-size:11px}
+.extracted-values pre{font-size:12px}
+.selected-scope{font-size:11px}
+.severity-unknown{color:#617468;background:#edf2ee}
+.select-document{font-size:12px}
+.issue-flag blockquote{font-size:13px}
+.welcome-action,.feature-panel>.button,.issue-controls .button{font-size:12px}
+.comparison-select-label .text-input{font-size:13px}
+.panel,.feature-panel,.summary-point,.issue-flag,.comparison-result{padding:16px;background:#fff;border:1px solid var(--card-border);border-radius:var(--card-radius);box-shadow:none}
+
+/* Feature-specific route views */
+.page-view{display:none}
+.page-view.active{display:block}
+body:not(.dashboard-route) .stats-strip{display:none}
+.page-intro{margin:25px 0 16px}
+.page-intro h2{margin:6px 0 4px;font-size:25px;letter-spacing:-.6px}
+.page-intro>p:last-child{margin:0;color:var(--muted);font-size:14px;line-height:1.55}
+.quick-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:8px}
+.quick-link{display:flex;align-items:center;gap:12px;min-height:77px;padding:15px 16px;border:1px solid var(--card-border);border-radius:var(--card-radius);background:#fff;color:var(--ink);text-decoration:none;transition:border-color .16s,transform .16s,box-shadow .16s}
+.quick-link:hover{transform:translateY(-2px);border-color:#bfd3c4;box-shadow:0 7px 20px rgba(39,64,48,.07)}
+.quick-link:focus-visible{outline:2px solid #287459;outline-offset:2px}
+.quick-link-icon{flex:0 0 35px;width:35px;height:35px;display:grid;place-items:center;border-radius:9px;font-size:17px}
+.quick-link>span:nth-child(2){display:flex;flex-direction:column;gap:3px;min-width:0}
+.quick-link strong{font-size:14px}
+.quick-link small{color:var(--muted);font-size:12px}
+.quick-arrow{margin-left:auto;color:var(--green);font-size:17px}
+.page-view .panel{margin-bottom:16px}
+@media(max-width:760px){
+  .quick-links{grid-template-columns:1fr}
+  .page-intro h2{font-size:22px}
+}

@@ -4,7 +4,7 @@ const fileInput = document.querySelector("#pdfFile");
 const questionForm = document.querySelector("#questionForm");
 const questionInput = document.querySelector("#question");
 const askButton = document.querySelector("#askButton");
-const documentCard = document.querySelector("#documentCard");
+const activeDocumentContext = document.querySelector("#activeDocumentContext");
 const documentName = document.querySelector("#documentName");
 const documentStatus = document.querySelector("#documentStatus");
 const statusDot = document.querySelector("#statusDot");
@@ -35,6 +35,20 @@ let activeDocumentId = null;
 let activeComparisonId = null;
 let ready = false;
 let knownDocuments = [];
+const USER_STORAGE_KEY = "lexai.workspaceUserId";
+const DOCUMENT_STORAGE_KEY = "lexai.activeDocumentId";
+
+function readSetting(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+
+function saveSetting(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* storage may be disabled */ }
+}
+
+function removeSetting(key) {
+  try { localStorage.removeItem(key); } catch { /* storage may be disabled */ }
+}
 
 function headers() {
   return { "X-User-ID": userIdInput.value.trim() };
@@ -60,8 +74,8 @@ function updateCompareButton() {
 }
 
 async function refreshDocuments() {
-  const previousA = compareDocumentA.value;
-  const previousB = compareDocumentB.value;
+  const previousA = compareDocumentA.value || readSetting("lexai.compareDocumentA") || "";
+  const previousB = compareDocumentB.value || readSetting("lexai.compareDocumentB") || "";
   try {
     const response = await fetch("/documents", { headers: headers() });
     const documents = await response.json();
@@ -81,6 +95,8 @@ async function refreshDocuments() {
       }
       if (knownDocuments.some(document => document.document_id === previous)) select.value = previous;
     }
+    saveSetting("lexai.compareDocumentA", compareDocumentA.value);
+    saveSetting("lexai.compareDocumentB", compareDocumentB.value);
     comparisonStatus.textContent = knownDocuments.length < 2
       ? "Upload two documents to compare them."
       : "Choose two Ready documents. Document A is compared against Document B.";
@@ -128,7 +144,8 @@ function renderDocuments() {
     const select = document.createElement("button");
     select.className = "select-document";
     select.type = "button";
-    select.textContent = item.document_id === activeDocumentId ? "Selected" : "Open";
+    select.textContent = "Use";
+    select.setAttribute("aria-pressed", String(item.document_id === activeDocumentId));
     select.setAttribute("aria-label", `Select ${item.filename}`);
     select.addEventListener("click", () => selectDocument(item));
     row.append(fileIcon, details, statusWrap, select);
@@ -138,8 +155,9 @@ function renderDocuments() {
 
 function selectDocument(item) {
   activeDocumentId = item.document_id;
+  saveSetting(DOCUMENT_STORAGE_KEY, activeDocumentId);
   documentName.textContent = item.filename;
-  documentCard.classList.remove("hidden");
+  activeDocumentContext.classList.remove("hidden");
   setStatus(item.status);
   summaryStatus.textContent = "Summarize this selected document when ready.";
   summaryPoints.replaceChildren();
@@ -156,25 +174,150 @@ function selectDocument(item) {
 
 compareDocumentA.addEventListener("change", updateCompareButton);
 compareDocumentB.addEventListener("change", updateCompareButton);
+compareDocumentA.addEventListener("change", () => {
+  saveSetting("lexai.compareDocumentA", compareDocumentA.value);
+  removeSetting("lexai.activeComparisonId");
+  comparisonResults.replaceChildren();
+});
+compareDocumentB.addEventListener("change", () => {
+  saveSetting("lexai.compareDocumentB", compareDocumentB.value);
+  removeSetting("lexai.activeComparisonId");
+  comparisonResults.replaceChildren();
+});
 refreshDocumentsButton.addEventListener("click", refreshDocuments);
 documentSearch.addEventListener("input", renderDocuments);
 userIdInput.addEventListener("change", () => {
+  saveSetting(USER_STORAGE_KEY, userIdInput.value.trim() || "demo-user");
   activeDocumentId = null;
+  removeSetting(DOCUMENT_STORAGE_KEY);
   ready = false;
-  documentCard.classList.add("hidden");
+  activeDocumentContext.classList.add("hidden");
   askButton.disabled = true;
   summarizeButton.disabled = true;
   analyzeIssuesButton.disabled = true;
   refreshDocuments();
 });
 
-document.querySelectorAll(".nav-link").forEach(link => {
-  link.addEventListener("click", () => {
-    document.querySelectorAll(".nav-link").forEach(item => item.classList.remove("active"));
-    link.classList.add("active");
-    document.querySelector("#pageTitle").textContent = link.textContent.trim();
+const pageRoutes = {
+  "/": { view: "dashboardPage", title: "Dashboard", dashboard: true },
+  "/dashboard": { view: "dashboardPage", title: "Dashboard", dashboard: true },
+  "/my-documents": { view: "documentsPage", title: "My documents" },
+  "/document-analysis": { view: "analysisPage", title: "AI document analysis" },
+  "/legal-assistant": { view: "assistantPage", title: "Legal assistant" },
+  "/risk-assessment": { view: "riskPage", title: "Risk assessment" },
+  "/document-comparison": { view: "comparisonPage", title: "Compare documents" },
+};
+
+function activateCurrentView() {
+  const path = window.location.pathname.replace(/\/+$/, "") || "/";
+  const route = pageRoutes[path];
+  if (!route) {
+    window.location.replace("/");
+    return false;
+  }
+  document.querySelectorAll(".page-view").forEach(view => {
+    view.classList.toggle("active", view.id === route.view);
   });
-});
+  document.querySelectorAll(".nav-link").forEach(link => {
+    const active = link.dataset.route === (path === "/dashboard" ? "/" : path);
+    link.classList.toggle("active", active);
+    if (active) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+  document.querySelector("#pageTitle").textContent = route.title;
+  document.title = `${route.title} — LexAI`;
+  document.body.classList.toggle("dashboard-route", Boolean(route.dashboard));
+  return true;
+}
+
+async function initializePage() {
+  userIdInput.value = readSetting(USER_STORAGE_KEY) || "demo-user";
+  perspectiveInput.value = readSetting("lexai.perspective") || "";
+  if (!activateCurrentView()) return;
+  await refreshDocuments();
+
+  const savedDocumentId = readSetting(DOCUMENT_STORAGE_KEY);
+  if (!savedDocumentId) return;
+  try {
+    const response = await fetch(`/documents/${savedDocumentId}`, { headers: headers() });
+    if (!response.ok) throw new Error("Saved document selection is unavailable");
+    const savedDocument = await response.json();
+    activeDocumentId = savedDocument.document_id;
+    documentName.textContent = savedDocument.filename;
+    documentStatus.textContent = savedDocument.status;
+    activeDocumentContext.classList.remove("hidden");
+    setStatus(savedDocument.status);
+    renderDocuments();
+    if (savedDocument.status === "Processing") await updateStatus();
+  } catch {
+    activeDocumentId = null;
+    ready = false;
+    removeSetting(DOCUMENT_STORAGE_KEY);
+    activeDocumentContext.classList.add("hidden");
+  }
+  await restoreCurrentPageData();
+}
+
+async function restoreCurrentPageData() {
+  const path = window.location.pathname.replace(/\/+$/, "") || "/";
+  if (path === "/document-analysis" && activeDocumentId && ready) {
+    try {
+      const response = await fetch(`/documents/${activeDocumentId}/summary`, { headers: headers() });
+      const state = await response.json();
+      if (!response.ok) throw new Error(state.detail || "Could not load saved summary");
+      if (state.status === "Ready") {
+        renderSummary(state.points || []);
+        summaryStatus.textContent = state.points?.length ? "Saved summary" : "No clauses were extracted.";
+      } else if (state.status === "Processing") {
+        await pollSummary();
+      } else if (state.status === "Error") {
+        summaryStatus.textContent = state.error || "Summary failed.";
+      }
+    } catch (error) {
+      summaryStatus.textContent = error.message;
+    }
+  }
+
+  if (path === "/risk-assessment" && activeDocumentId && ready && perspectiveInput.value) {
+    try {
+      const response = await fetch(`/documents/${activeDocumentId}/issues?perspective=${encodeURIComponent(perspectiveInput.value)}`, { headers: headers() });
+      const state = await response.json();
+      if (!response.ok) throw new Error(state.detail || "Could not load saved risk review");
+      if (state.status === "Ready") {
+        renderIssueAnalysis(state);
+        issueStatus.textContent = `${state.flags.length} issue(s) for the ${perspectiveInput.value} perspective.`;
+      } else if (state.status === "Processing") {
+        await pollIssueAnalysis();
+      } else if (state.status === "Error") {
+        issueStatus.textContent = state.error || "Issue analysis failed.";
+      }
+    } catch (error) {
+      issueStatus.textContent = error.message;
+    }
+  }
+
+  if (path === "/document-comparison") {
+    const comparisonId = readSetting("lexai.activeComparisonId");
+    if (!comparisonId) return;
+    try {
+      const response = await fetch(`/comparisons/${comparisonId}`, { headers: headers() });
+      const state = await response.json();
+      if (!response.ok) throw new Error(state.detail || "Could not load saved comparison");
+      if (state.document_a_id !== compareDocumentA.value || state.document_b_id !== compareDocumentB.value) return;
+      activeComparisonId = comparisonId;
+      if (state.status === "Ready") {
+        comparisonStatus.textContent = `Saved comparison: ${state.results.length} clause result(s).`;
+        renderComparison(state);
+      } else if (state.status === "Processing") {
+        await pollComparison(comparisonId);
+      } else if (state.status === "Error") {
+        comparisonStatus.textContent = state.error || "Comparison failed.";
+      }
+    } catch (error) {
+      comparisonStatus.textContent = error.message;
+    }
+  }
+}
 
 function renderComparison(state) {
   comparisonResults.replaceChildren();
@@ -265,6 +408,7 @@ compareButton.addEventListener("click", async () => {
     const state = await response.json();
     if (!response.ok) throw new Error(state.detail || "Could not start comparison");
     activeComparisonId = state.comparison_id;
+    saveSetting("lexai.activeComparisonId", activeComparisonId);
     if (state.status === "Ready") {
       comparisonStatus.textContent = `Comparison ready: ${state.results.length} clause result(s).`;
       renderComparison(state);
@@ -288,8 +432,15 @@ function renderIssueAnalysis(state) {
     const title = document.createElement("strong");
     title.textContent = flag.title;
     const severity = document.createElement("span");
-    severity.className = `severity severity-${flag.severity.toLowerCase()}`;
-    severity.textContent = flag.severity;
+    const severityKey = String(flag.severity || "").trim().toLowerCase();
+    const severityLabels = {
+      high: { label: "▲ High", className: "high" },
+      medium: { label: "◆ Medium", className: "medium" },
+      low: { label: "● Low", className: "low" },
+    };
+    const severityDisplay = severityLabels[severityKey] || { label: "• Review", className: "unknown" };
+    severity.className = `severity severity-${severityDisplay.className}`;
+    severity.textContent = severityDisplay.label;
     heading.append(title, severity);
     const description = document.createElement("p");
     description.textContent = flag.description;
@@ -332,6 +483,7 @@ async function pollIssueAnalysis() {
 }
 
 perspectiveInput.addEventListener("change", () => {
+  saveSetting("lexai.perspective", perspectiveInput.value);
   issueFlags.replaceChildren();
   extractedValues.textContent = "No values extracted yet.";
   issueStatus.textContent = perspectiveInput.value ? "Analyze to see risks from your perspective." : "Choose Client or Vendor after the PDF is ready.";
@@ -508,14 +660,14 @@ uploadForm.addEventListener("submit", async event => {
     const result = await response.json();
     if (!response.ok) throw new Error(result.detail || "Upload failed");
     activeDocumentId = result.document_id;
+    saveSetting(DOCUMENT_STORAGE_KEY, activeDocumentId);
     summaryPoints.replaceChildren();
     summaryStatus.textContent = "Available when document processing finishes.";
-    perspectiveInput.value = "";
     issueFlags.replaceChildren();
     issueStatus.textContent = "Choose Client or Vendor after the PDF is ready.";
     extractedValues.textContent = "No values extracted yet.";
     documentName.textContent = file.name;
-    documentCard.classList.remove("hidden");
+    activeDocumentContext.classList.remove("hidden");
     setStatus(result.status);
     await refreshDocuments();
     conversation.replaceChildren();
@@ -579,4 +731,4 @@ questionInput.addEventListener("input", () => {
   questionInput.style.height = `${Math.min(questionInput.scrollHeight, 100)}px`;
 });
 
-refreshDocuments();
+initializePage();

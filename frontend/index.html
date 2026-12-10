@@ -9,114 +9,94 @@
 <body>
   <div class="app-shell">
     <aside class="sidebar">
-      <a class="brand" href="#overview" aria-label="LexAI dashboard">
-        <span class="brand-mark">L</span>
-        <span class="brand-copy"><strong>LexAI</strong><small>Legal document workspace</small></span>
-      </a>
+      <a class="brand" href="/" aria-label="LexAI dashboard"><span class="brand-mark">L</span><span class="brand-copy"><strong>LexAI</strong><small>Legal document workspace</small></span></a>
       <p class="nav-label">WORKSPACE</p>
       <nav class="side-nav" aria-label="Main navigation">
-        <a class="nav-link active" href="#overview"><span class="nav-symbol">⌂</span><span>Dashboard</span></a>
-        <a class="nav-link" href="#documents"><span class="nav-symbol">▤</span><span>My documents</span></a>
-        <a class="nav-link" href="#analysis"><span class="nav-symbol">◎</span><span>AI document analysis</span></a>
-        <a class="nav-link" href="#assistant"><span class="nav-symbol">⌕</span><span>Legal assistant</span></a>
-        <a class="nav-link" href="#risk"><span class="nav-symbol">◇</span><span>Risk assessment</span></a>
-        <a class="nav-link" href="#comparison"><span class="nav-symbol">⇄</span><span>Compare documents</span></a>
+        <a class="nav-link" data-route="/" href="/"><span class="nav-symbol">⌂</span><span>Dashboard</span></a>
+        <a class="nav-link" data-route="/my-documents" href="/my-documents"><span class="nav-symbol">▤</span><span>My documents</span></a>
+        <a class="nav-link" data-route="/document-analysis" href="/document-analysis"><span class="nav-symbol">◎</span><span>AI document analysis</span></a>
+        <a class="nav-link" data-route="/legal-assistant" href="/legal-assistant"><span class="nav-symbol">⌕</span><span>Legal assistant</span></a>
+        <a class="nav-link" data-route="/risk-assessment" href="/risk-assessment"><span class="nav-symbol">◇</span><span>Risk assessment</span></a>
+        <a class="nav-link" data-route="/document-comparison" href="/document-comparison"><span class="nav-symbol">⇄</span><span>Compare documents</span></a>
       </nav>
-      <div class="sidebar-note">
-        <span class="note-mark">i</span>
-        <p>Choose a document to enable its review tools. Source pages stay one click away.</p>
-      </div>
-      <div class="user-scope">
-        <label for="userId">Workspace user ID</label>
-        <input id="userId" class="text-input" value="demo-user" autocomplete="off">
-        <small>Used to scope documents in this demo.</small>
-      </div>
+      <div class="sidebar-note"><span class="note-mark">i</span><p>Choose a document to enable its review tools. Source pages stay one click away.</p></div>
+      <div class="user-scope"><label for="userId">Workspace user ID</label><input id="userId" class="text-input" value="demo-user" autocomplete="off"><small>Used to scope documents in this demo.</small></div>
     </aside>
 
     <main class="main-content">
       <header class="topbar">
-        <div>
-          <p class="eyebrow">LEGAL DOCUMENT INTELLIGENCE</p>
-          <h1 id="pageTitle">Dashboard</h1>
-        </div>
-        <div class="topbar-right"><span class="workspace-pill"><span class="online-dot"></span>Document workspace</span></div>
+        <div><p class="eyebrow">LEGAL DOCUMENT INTELLIGENCE</p><h1 id="pageTitle">Dashboard</h1></div>
+        <div class="topbar-right"><span id="activeDocumentContext" class="active-document-context hidden"><span id="statusDot" class="status-dot"></span><strong id="documentName">No document selected</strong><span id="documentStatus">Select a document</span></span></div>
       </header>
+      <div class="stats-strip" aria-label="Document counts"><span><strong id="totalDocuments">0</strong> documents</span><span><strong id="readyDocuments">0</strong> ready</span><span><strong id="processingDocuments">0</strong> processing</span></div>
 
-      <section id="overview" class="welcome-row">
-        <div>
-          <p class="eyebrow">YOUR WORKSPACE</p>
-          <h2>Review contracts with context.</h2>
-          <p>Upload a document, then use the review tools that are connected to your backend.</p>
+      <section id="dashboardPage" class="page-view active">
+        <div class="welcome-row"><div><p class="eyebrow">YOUR WORKSPACE</p><h2>Review contracts with context.</h2><p>Choose a task to open its own workspace. Your document selection stays available as you move between tools.</p></div><a class="button button-primary welcome-action" href="/my-documents">Open documents <span aria-hidden="true">↘</span></a></div>
+        <div class="quick-links" aria-label="Available workspace tools">
+          <a class="quick-link" href="/my-documents"><span class="quick-link-icon icon-mint">▤</span><span><strong>My documents</strong><small>Upload and select a PDF</small></span><span class="quick-arrow">→</span></a>
+          <a class="quick-link" href="/document-analysis"><span class="quick-link-icon icon-lilac">≡</span><span><strong>AI document analysis</strong><small>Summarize all clauses</small></span><span class="quick-arrow">→</span></a>
+          <a class="quick-link" href="/legal-assistant"><span class="quick-link-icon icon-mint">⌕</span><span><strong>Legal assistant</strong><small>Ask about your document</small></span><span class="quick-arrow">→</span></a>
+          <a class="quick-link" href="/risk-assessment"><span class="quick-link-icon icon-amber">◇</span><span><strong>Risk assessment</strong><small>Review from your perspective</small></span><span class="quick-arrow">→</span></a>
+          <a class="quick-link" href="/document-comparison"><span class="quick-link-icon icon-lilac">⇄</span><span><strong>Compare documents</strong><small>Review two contract versions</small></span><span class="quick-arrow">→</span></a>
         </div>
-        <a class="button button-primary welcome-action" href="#documents">Open documents <span aria-hidden="true">↘</span></a>
       </section>
 
-      <section class="stats-grid" aria-label="Document overview">
-        <article class="stat-card"><span class="stat-icon icon-lilac">▤</span><div><p>Total documents</p><strong id="totalDocuments">0</strong></div><small>In this workspace</small></article>
-        <article class="stat-card"><span class="stat-icon icon-mint">✓</span><div><p>Ready to review</p><strong id="readyDocuments">0</strong></div><small>Processing complete</small></article>
-        <article class="stat-card"><span class="stat-icon icon-amber">◷</span><div><p>Processing</p><strong id="processingDocuments">0</strong></div><small>Still being ingested</small></article>
-      </section>
-
-      <section id="documents" class="documents-layout page-section">
-        <article class="panel document-list-panel">
-          <div class="panel-heading">
-            <div><p class="eyebrow">LIBRARY</p><h2>My documents</h2><p class="panel-subtitle">Select a ready document to open its review tools.</p></div>
-            <button id="refreshDocumentsButton" class="button button-quiet" type="button" aria-label="Refresh document list">Refresh <span aria-hidden="true">↻</span></button>
-          </div>
-          <div class="document-toolbar"><label class="search-box"><span aria-hidden="true">⌕</span><input id="documentSearch" type="search" placeholder="Search by file name…" aria-label="Search documents"></label><span id="documentCountLabel" class="count-label">0 files</span></div>
-          <div id="documentsList" class="documents-list"><div class="empty-state"><span class="empty-icon">▤</span><strong>No documents yet</strong><p>Upload a PDF to begin your review.</p></div></div>
-          <div id="documentCard" class="selected-document hidden"><span class="file-icon">PDF</span><div class="document-details"><strong id="documentName">No document selected</strong><span id="documentStatus">Waiting for selection</span></div><span id="statusDot" class="status-dot"></span></div>
-          <p id="uploadMessage" class="message" role="status"></p>
-        </article>
-
-        <article class="panel upload-panel">
-          <div class="panel-heading"><div><p class="eyebrow">ADD A CONTRACT</p><h2>Upload document</h2><p class="panel-subtitle">PDF files are stored and processed for this workspace.</p></div></div>
-          <form id="uploadForm" class="upload-box">
-            <label class="file-pick" for="pdfFile"><span class="upload-icon">↑</span><strong>Choose a PDF</strong><span>Browse files from your computer</span></label>
-            <input id="pdfFile" type="file" accept="application/pdf,.pdf" hidden required>
-            <button class="button button-primary full-width" type="submit">Upload and process</button>
-          </form>
-          <div class="upload-footnote"><span>PDF</span><p>Text and image content are extracted during processing.</p></div>
-        </article>
-      </section>
-
-      <section id="analysis" class="page-section">
-        <div class="section-heading"><div><p class="eyebrow">DOCUMENT ANALYSIS</p><h2>Review tools</h2><p>Summarize the clauses or review issue flags from your chosen perspective.</p></div><span class="selected-scope">Selected document only</span></div>
-        <div class="analysis-grid">
-          <article id="summary" class="panel feature-panel">
-            <div class="feature-heading"><span class="feature-icon icon-lilac">≡</span><div><p class="eyebrow">MAP · REDUCE</p><h3>Clause summary</h3></div></div>
-            <p class="feature-description">Create a cited overview from the clauses saved for this document.</p>
-            <button id="summarizeButton" class="button button-primary" type="button" disabled>Summarize clauses <span aria-hidden="true">→</span></button>
-            <p id="summaryStatus" class="summary-status">Select a ready document first.</p>
-            <div id="summaryPoints" class="summary-points"></div>
+      <section id="documentsPage" class="page-view">
+        <div class="page-intro"><p class="eyebrow">LIBRARY</p><h2>My documents</h2><p>Upload a PDF or select a ready document to use in the review tools.</p></div>
+        <div class="documents-layout">
+          <article class="panel document-list-panel">
+            <div class="panel-heading"><div><h2>Document library</h2><p class="panel-subtitle">Documents in this workspace</p></div><button id="refreshDocumentsButton" class="button button-quiet" type="button" aria-label="Refresh document list">Refresh <span aria-hidden="true">↻</span></button></div>
+            <div class="document-toolbar"><label class="search-box"><span aria-hidden="true">⌕</span><input id="documentSearch" type="search" placeholder="Search by file name…" aria-label="Search documents"></label><span id="documentCountLabel" class="count-label">0 files</span></div>
+            <div id="documentsList" class="documents-list"><div class="empty-state"><span class="empty-icon">▤</span><strong>No documents yet</strong><p>Upload a PDF to begin your review.</p></div></div>
+            <p id="uploadMessage" class="message" role="status"></p>
           </article>
-          <article id="risk" class="panel feature-panel">
-            <div class="feature-heading"><span class="feature-icon icon-amber">◇</span><div><p class="eyebrow">PERSPECTIVE MATTERS</p><h3>Risk assessment</h3></div></div>
-            <p class="feature-description">Review flags against your position in the agreement.</p>
-            <div class="issue-controls"><label for="perspective" class="control-label">I am the</label><select id="perspective" class="text-input"><option value="">Choose role</option><option value="client">Client</option><option value="vendor">Vendor</option></select><button id="analyzeIssuesButton" class="button button-primary" type="button" disabled>Review risks <span aria-hidden="true">→</span></button></div>
-            <p id="issueStatus" class="summary-status">Select a document and role to continue.</p>
-            <div id="issueFlags" class="issue-flags"></div>
-            <details class="extracted-values"><summary>View extracted clause values</summary><pre id="extractedValues">No values extracted yet.</pre></details>
+          <article class="panel upload-panel">
+            <div><p class="eyebrow">ADD A CONTRACT</p><h2>Upload document</h2><p class="panel-subtitle">PDF text and image content are extracted during processing.</p></div>
+            <form id="uploadForm" class="upload-box"><label class="file-pick" for="pdfFile"><span class="upload-icon">↑</span><strong>Choose a PDF</strong><span>Browse files from your computer</span></label><input id="pdfFile" type="file" accept="application/pdf,.pdf" hidden required><button class="button button-primary full-width" type="submit">Upload and process</button></form>
+            <div class="upload-footnote"><span>PDF</span><p>Processing status updates in your document list.</p></div>
           </article>
         </div>
       </section>
 
-      <section id="assistant" class="panel assistant-panel page-section">
-        <div class="assistant-head"><div><p class="eyebrow">ASK YOUR CONTRACT</p><h2>Legal assistant</h2><p class="panel-subtitle">Ask a question about the selected document. Answers include source citations.</p></div><span class="assistant-mark">✳</span></div>
-        <div id="conversation" class="conversation"><div class="welcome-card"><span class="welcome-mark">✳</span><h3>Start with a question.</h3><p>Ask about a payment term, termination right, or another point in the selected PDF.</p></div></div>
-        <form id="questionForm" class="question-form"><textarea id="question" rows="1" placeholder="Ask a question about this document…" aria-label="Your question" required></textarea><button id="askButton" class="send-button" type="submit" aria-label="Send question" disabled>↑</button></form>
-        <p class="footnote">Answers are grounded in the selected document and checked against retrieved citations.</p>
+      <section id="analysisPage" class="page-view">
+        <div class="page-intro"><p class="eyebrow">DOCUMENT ANALYSIS</p><h2>Clause summary</h2><p>Create a cited overview from all clauses stored for the selected document.</p></div>
+        <article id="summary" class="panel feature-panel">
+          <div class="feature-heading"><span class="feature-icon icon-lilac">≡</span><div><p class="eyebrow">MAP · REDUCE</p><h3>Summarize all clauses</h3></div></div>
+          <p class="feature-description">The summary is built from the original clauses and keeps a reference to each source page.</p>
+          <button id="summarizeButton" class="button button-primary" type="button" disabled>Summarize clauses <span aria-hidden="true">→</span></button>
+          <p id="summaryStatus" class="summary-status">Select a ready document first.</p>
+          <div id="summaryPoints" class="summary-points"></div>
+        </article>
       </section>
 
-      <section id="comparison" class="panel comparison-panel page-section">
-        <div class="panel-heading"><div><p class="eyebrow">VERSION REVIEW</p><h2>Compare documents</h2><p class="panel-subtitle">Match clauses by type and review what changed between two ready PDFs.</p></div><span class="compare-mark">⇄</span></div>
-        <div class="comparison-controls">
-          <label class="comparison-select-label">Document A<select id="compareDocumentA" class="text-input"><option value="">Choose a ready document</option></select></label>
-          <label class="comparison-select-label">Document B<select id="compareDocumentB" class="text-input"><option value="">Choose a ready document</option></select></label>
-          <button id="compareButton" class="button button-primary" type="button" disabled>Compare versions <span aria-hidden="true">→</span></button>
-        </div>
-        <p id="comparisonStatus" class="summary-status">Upload two documents, then select them here.</p>
-        <div id="comparisonResults" class="comparison-results"></div>
+      <section id="assistantPage" class="page-view">
+        <div class="page-intro"><p class="eyebrow">ASK YOUR CONTRACT</p><h2>Legal assistant</h2><p>Ask a question about the selected document. Answers include source citations.</p></div>
+        <article class="panel assistant-panel">
+          <div id="conversation" class="conversation"><div class="welcome-card"><span class="welcome-mark">✳</span><h3>Start with a question.</h3><p>Ask about a payment term, termination right, or another point in the selected PDF.</p></div></div>
+          <form id="questionForm" class="question-form"><textarea id="question" rows="1" placeholder="Ask a question about this document…" aria-label="Your question" required></textarea><button id="askButton" class="send-button" type="submit" aria-label="Send question" disabled>↑</button></form>
+          <p class="footnote">Answers are grounded in the selected document and checked against retrieved citations.</p>
+        </article>
+      </section>
+
+      <section id="riskPage" class="page-view">
+        <div class="page-intro"><p class="eyebrow">PERSPECTIVE MATTERS</p><h2>Risk assessment</h2><p>Review issue flags against your position in the agreement.</p></div>
+        <article id="risk" class="panel feature-panel">
+          <div class="feature-heading"><span class="feature-icon icon-amber">◇</span><div><p class="eyebrow">ISSUE FLAGGING</p><h3>Review contract risks</h3></div></div>
+          <p class="feature-description">Select whether you are the Client or Vendor before running the checks.</p>
+          <div class="issue-controls"><label for="perspective" class="control-label">I am the</label><select id="perspective" class="text-input"><option value="">Choose role</option><option value="client">Client</option><option value="vendor">Vendor</option></select><button id="analyzeIssuesButton" class="button button-primary" type="button" disabled>Review risks <span aria-hidden="true">→</span></button></div>
+          <p id="issueStatus" class="summary-status">Select a ready document and role to continue.</p>
+          <div id="issueFlags" class="issue-flags"></div>
+          <details class="extracted-values"><summary>View extracted clause values</summary><pre id="extractedValues">No values extracted yet.</pre></details>
+        </article>
+      </section>
+
+      <section id="comparisonPage" class="page-view">
+        <div class="page-intro"><p class="eyebrow">VERSION REVIEW</p><h2>Compare documents</h2><p>Match clauses by type and review changes between two ready PDFs.</p></div>
+        <article class="panel comparison-panel">
+          <div class="comparison-controls"><label class="comparison-select-label">Document A<select id="compareDocumentA" class="text-input"><option value="">Choose a ready document</option></select></label><label class="comparison-select-label">Document B<select id="compareDocumentB" class="text-input"><option value="">Choose a ready document</option></select></label><button id="compareButton" class="button button-primary" type="button" disabled>Compare versions <span aria-hidden="true">→</span></button></div>
+          <p id="comparisonStatus" class="summary-status">Upload two documents, then select them here.</p>
+          <div id="comparisonResults" class="comparison-results"></div>
+        </article>
       </section>
       <footer class="page-footer">LexAI · Contract review workspace</footer>
     </main>
