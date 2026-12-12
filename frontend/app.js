@@ -150,10 +150,19 @@ function renderDocuments() {
     details.className = "document-details";
     const name = document.createElement("strong");
     name.textContent = item.filename;
-    details.append(name);
     const statusWrap = document.createElement("span");
     statusWrap.className = `status-label ${item.status.toLowerCase()}`;
     statusWrap.textContent = item.status;
+    statusWrap.title = item.processing_error || `Status: ${item.status}`;
+    details.append(name, statusWrap);
+    if (item.status === "Error" && item.processing_error) {
+      const error = document.createElement("small");
+      error.className = "document-error";
+      error.textContent = `Processing failed: ${item.processing_error}`;
+      details.append(error);
+    }
+    const actions = document.createElement("div");
+    actions.className = "document-actions";
     const select = document.createElement("button");
     select.className = "select-document";
     select.type = "button";
@@ -161,7 +170,33 @@ function renderDocuments() {
     select.setAttribute("aria-pressed", String(item.document_id === activeDocumentId));
     select.setAttribute("aria-label", `Select ${item.filename}`);
     select.addEventListener("click", () => selectDocument(item));
-    row.append(fileIcon, details, statusWrap, select);
+    actions.append(select);
+    if (item.status === "Error") {
+      const retry = document.createElement("button");
+      retry.className = "document-action";
+      retry.type = "button";
+      retry.textContent = "Retry";
+      retry.setAttribute("aria-label", `Retry processing ${item.filename}`);
+      retry.addEventListener("click", () => retryDocument(item));
+      actions.append(retry);
+    }
+    if (item.status === "Ready") {
+      const rebuild = document.createElement("button");
+      rebuild.className = "document-action";
+      rebuild.type = "button";
+      rebuild.textContent = "Rebuild index";
+      rebuild.setAttribute("aria-label", `Rebuild search index for ${item.filename}`);
+      rebuild.addEventListener("click", () => rebuildDocumentIndex(item));
+      actions.append(rebuild);
+    }
+    const remove = document.createElement("button");
+    remove.className = "document-action document-delete";
+    remove.type = "button";
+    remove.textContent = "Delete";
+    remove.setAttribute("aria-label", `Delete ${item.filename}`);
+    remove.addEventListener("click", () => removeDocument(item));
+    actions.append(remove);
+    row.append(fileIcon, details, actions);
     documentsList.append(row);
   }
 }
@@ -179,10 +214,105 @@ function selectDocument(item) {
   issueStatus.textContent = "Choose Client or Vendor, then review risks.";
   conversation.replaceChildren();
   addMessage(`“${item.filename}” is selected. Ask a question or choose a review tool.`, "assistant");
-  uploadMessage.textContent = item.status === "Ready" ? "Ready for review." : "Document processing is in progress.";
+  uploadMessage.textContent = item.status === "Ready" ? "Ready for review." :
+    item.status === "Error" ? (item.processing_error || "Processing failed. Use Retry to try again.") :
+      "Document processing is in progress.";
   uploadMessage.classList.remove("error");
   renderDocuments();
   if (item.status === "Processing") updateStatus();
+}
+
+async function watchDocumentProcessing(documentId) {
+  while (true) {
+    const response = await apiFetch(`/documents/${documentId}`);
+    const state = await response.json();
+    if (!response.ok) throw new Error(state.detail || "Could not get document status");
+    if (state.status !== "Processing") {
+      await refreshDocuments();
+      if (activeDocumentId === documentId) {
+        setStatus(state.status);
+        uploadMessage.textContent = state.status === "Ready"
+          ? "Your document is ready for review."
+          : `Processing failed: ${state.processing_error || "Unknown extraction or embedding error."}`;
+        uploadMessage.classList.toggle("error", state.status === "Error");
+      }
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 1500));
+  }
+}
+
+async function retryDocument(item) {
+  const button = [...documentsList.querySelectorAll("button")].find(
+    candidate => candidate.getAttribute("aria-label") === `Retry processing ${item.filename}`
+  );
+  if (button) button.disabled = true;
+  try {
+    const response = await apiFetch(`/documents/${item.document_id}/retry`, { method: "POST" });
+    const state = await response.json();
+    if (!response.ok) throw new Error(state.detail || "Could not retry document processing");
+    if (activeDocumentId === item.document_id) setStatus("Processing");
+    uploadMessage.textContent = `Retrying processing for ${item.filename}…`;
+    await refreshDocuments();
+    await watchDocumentProcessing(item.document_id);
+  } catch (error) {
+    if (button) button.disabled = false;
+    uploadMessage.textContent = error.message;
+    uploadMessage.classList.add("error");
+  }
+}
+
+async function rebuildDocumentIndex(item) {
+  const button = [...documentsList.querySelectorAll("button")].find(
+    candidate => candidate.getAttribute("aria-label") === `Rebuild search index for ${item.filename}`
+  );
+  if (button) button.disabled = true;
+  try {
+    const response = await apiFetch(`/documents/${item.document_id}/rebuild-index`, { method: "POST" });
+    const state = await response.json();
+    if (!response.ok) throw new Error(state.detail || "Could not rebuild the search index");
+    if (activeDocumentId === item.document_id) setStatus("Processing");
+    uploadMessage.textContent = `Rebuilding the search index for ${item.filename}…`;
+    await refreshDocuments();
+    await watchDocumentProcessing(item.document_id);
+  } catch (error) {
+    if (button) button.disabled = false;
+    uploadMessage.textContent = error.message;
+    uploadMessage.classList.add("error");
+  }
+}
+
+async function removeDocument(item) {
+  if (!window.confirm(`Delete “${item.filename}” and its saved clauses and search vectors? This cannot be undone.`)) return;
+  try {
+    const response = await apiFetch(`/documents/${item.document_id}`, { method: "DELETE" });
+    if (!response.ok) {
+      const result = await response.json();
+      throw new Error(result.detail || "Could not delete document");
+    }
+    if (activeDocumentId === item.document_id) {
+      activeDocumentId = null;
+      ready = false;
+      removeSetting(DOCUMENT_STORAGE_KEY);
+      documentName.textContent = "No document selected";
+      documentStatus.textContent = "Select a document";
+      activeDocumentContext.classList.add("hidden");
+      askButton.disabled = true;
+      summarizeButton.disabled = true;
+      analyzeIssuesButton.disabled = true;
+    }
+    if ([compareDocumentA.value, compareDocumentB.value].includes(item.document_id)) {
+      removeSetting("lexai.activeComparisonId");
+      comparisonResults.replaceChildren();
+      activeComparisonId = null;
+    }
+    await refreshDocuments();
+    uploadMessage.textContent = `Deleted ${item.filename}.`;
+    uploadMessage.classList.remove("error");
+  } catch (error) {
+    uploadMessage.textContent = error.message;
+    uploadMessage.classList.add("error");
+  }
 }
 
 compareDocumentA.addEventListener("change", updateCompareButton);
@@ -623,7 +753,7 @@ async function updateStatus() {
         return;
       }
       if (document.status === "Error") {
-        uploadMessage.textContent = "The PDF could not be processed.";
+        uploadMessage.textContent = `Processing failed: ${document.processing_error || "Unknown extraction or embedding error."}`;
         uploadMessage.classList.add("error");
         refreshDocuments();
         return;
@@ -637,6 +767,32 @@ async function updateStatus() {
   }
 }
 
+async function sendDocumentUpload(file, allowDuplicate = false) {
+  const form = new FormData();
+  form.append("file", file);
+  const path = allowDuplicate ? "/documents?allow_duplicate=true" : "/documents";
+  const response = await apiFetch(path, { method: "POST", body: form });
+  const result = await response.json();
+  if (response.status === 409 && result.existing_document && !allowDuplicate) {
+    const existing = result.existing_document;
+    const useExisting = window.confirm(
+      `This PDF already exists as “${existing.filename}” (${existing.status}). ` +
+      "Click OK to use that document, or Cancel to upload this file as a new version."
+    );
+    if (useExisting) {
+      await refreshDocuments();
+      const item = knownDocuments.find(document => document.document_id === existing.document_id) || existing;
+      selectDocument(item);
+      uploadMessage.textContent = `Using your existing document “${existing.filename}”.`;
+      fileInput.value = "";
+      return null;
+    }
+    return sendDocumentUpload(file, true);
+  }
+  if (!response.ok) throw new Error(result.detail || "Upload failed");
+  return result;
+}
+
 uploadForm.addEventListener("submit", async event => {
   event.preventDefault();
   const file = fileInput.files[0];
@@ -645,13 +801,9 @@ uploadForm.addEventListener("submit", async event => {
   button.disabled = true;
   uploadMessage.classList.remove("error");
   uploadMessage.textContent = "Uploading PDF…";
-  const form = new FormData();
-  form.append("file", file);
-
   try {
-    const response = await apiFetch("/documents", { method: "POST", body: form });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.detail || "Upload failed");
+    const result = await sendDocumentUpload(file);
+    if (!result) return;
     activeDocumentId = result.document_id;
     saveSetting(DOCUMENT_STORAGE_KEY, activeDocumentId);
     summaryPoints.replaceChildren();

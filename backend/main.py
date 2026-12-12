@@ -176,6 +176,7 @@ async def upload_pdf(
     background_tasks: BackgroundTasks,
     file: Annotated[UploadFile, File()],
     user_id: Annotated[str, Depends(current_user_id)],
+    allow_duplicate: bool = False,
 ):
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(415, "Upload a PDF file")
@@ -187,9 +188,62 @@ async def upload_pdf(
     except Exception as exc:
         raise HTTPException(400, "Invalid PDF") from exc
 
+    fingerprint = rag_pipeline.fingerprint_pdf(content)
+    if not allow_duplicate:
+        existing = rag_pipeline.find_existing_pdf(user_id, fingerprint)
+        if existing:
+            return JSONResponse(status_code=409, content={
+                "detail": "This PDF is already in your documents.",
+                "existing_document": existing,
+            })
+
     document_id = rag_pipeline.save_uploaded_pdf(file.filename, user_id, content)
     background_tasks.add_task(rag_pipeline.ingest_document, document_id)
     return {"document_id": str(document_id), "status": "Processing"}
+
+
+@app.post("/documents/{document_id}/retry", status_code=202)
+def retry_document_processing(
+    document_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
+    user_id: Annotated[str, Depends(current_user_id)],
+):
+    try:
+        state = rag_pipeline.retry_document_ingestion(document_id, user_id)
+    except rag_pipeline.DocumentNotFound as exc:
+        raise HTTPException(404, "Document not found") from exc
+    except rag_pipeline.DocumentNotRetryable as exc:
+        raise HTTPException(409, "Only failed documents can be retried") from exc
+    background_tasks.add_task(rag_pipeline.ingest_document, document_id)
+    return state
+
+
+@app.post("/documents/{document_id}/rebuild-index", status_code=202)
+def rebuild_document_search_index(
+    document_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
+    user_id: Annotated[str, Depends(current_user_id)],
+):
+    try:
+        rag_pipeline.prepare_document_index_rebuild(document_id, user_id)
+    except rag_pipeline.DocumentNotFound as exc:
+        raise HTTPException(404, "Document not found") from exc
+    except rag_pipeline.DocumentNotReady as exc:
+        raise HTTPException(409, "Only Ready documents can rebuild their search index") from exc
+    background_tasks.add_task(rag_pipeline.rebuild_document_index, document_id, user_id)
+    return {"document_id": str(document_id), "status": "Processing", "processing_error": None}
+
+
+@app.delete("/documents/{document_id}", status_code=204)
+def remove_document(
+    document_id: uuid.UUID,
+    user_id: Annotated[str, Depends(current_user_id)],
+):
+    try:
+        rag_pipeline.delete_document(document_id, user_id)
+    except rag_pipeline.DocumentNotFound as exc:
+        raise HTTPException(404, "Document not found") from exc
+    return Response(status_code=204)
 
 
 @app.get("/documents/{document_id}")

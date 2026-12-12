@@ -1,6 +1,7 @@
 """PostgreSQL, ChromaDB, ingestion, and cited-answer logic."""
 
 import json
+import hashlib
 import os
 import re
 import uuid
@@ -18,7 +19,7 @@ from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from PyPDF2 import PdfReader
 from sentence_transformers import SentenceTransformer
-from sqlalchemy import Integer, LargeBinary, String, Text, create_engine, delete, select, text
+from sqlalchemy import Integer, LargeBinary, String, Text, create_engine, delete, or_, select, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
@@ -105,6 +106,8 @@ class Document(Base):
     content_type: Mapped[str] = mapped_column(String)
     pdf_bytes: Mapped[bytes] = mapped_column(LargeBinary)
     status: Mapped[str] = mapped_column(String, default="Processing", index=True)
+    sha256_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    processing_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class Clause(Base):
@@ -185,6 +188,10 @@ class DocumentNotReady(Exception):
     pass
 
 
+class DocumentNotRetryable(Exception):
+    pass
+
+
 def initialize() -> None:
     """Create PostgreSQL tables and load the embedding model."""
     global embedder
@@ -198,6 +205,12 @@ def initialize() -> None:
     # Existing databases need the new ordering column added explicitly.
     with engine.begin() as connection:
         connection.execute(text("ALTER TABLE clauses ADD COLUMN IF NOT EXISTS clause_order INTEGER"))
+        connection.execute(text("ALTER TABLE documents ADD COLUMN IF NOT EXISTS sha256_fingerprint VARCHAR(64)"))
+        connection.execute(text("ALTER TABLE documents ADD COLUMN IF NOT EXISTS processing_error TEXT"))
+        connection.execute(text(
+            "CREATE INDEX IF NOT EXISTS documents_user_sha256_idx "
+            "ON documents (user_id, sha256_fingerprint)"
+        ))
         connection.execute(text("""
             WITH missing_orders AS (
                 SELECT id, ROW_NUMBER() OVER (PARTITION BY document_id ORDER BY page_number, id) - 1 AS order_value
@@ -206,7 +219,42 @@ def initialize() -> None:
             UPDATE clauses AS c SET clause_order = missing_orders.order_value
             FROM missing_orders WHERE c.id = missing_orders.id
         """))
+    backfill_document_fingerprints()
     embedder = SentenceTransformer(EMBEDDING_MODEL)
+
+
+def fingerprint_pdf(pdf_bytes: bytes) -> str:
+    return hashlib.sha256(pdf_bytes).hexdigest()
+
+
+def backfill_document_fingerprints() -> None:
+    """Fingerprint existing PostgreSQL PDF records once after the column is added."""
+    with SessionLocal() as db:
+        while True:
+            documents = db.scalars(select(Document).where(
+                Document.sha256_fingerprint.is_(None)
+            ).limit(25)).all()
+            if not documents:
+                break
+            for document in documents:
+                document.sha256_fingerprint = fingerprint_pdf(document.pdf_bytes)
+            db.commit()
+
+
+def find_existing_pdf(user_id: str, fingerprint: str) -> dict | None:
+    with SessionLocal() as db:
+        document = db.scalar(select(Document).where(
+            Document.user_id == user_id,
+            Document.sha256_fingerprint == fingerprint,
+        ).order_by(Document.id).limit(1))
+        if document is None:
+            return None
+        return {
+            "document_id": str(document.id),
+            "filename": document.filename,
+            "status": document.status,
+            "processing_error": document.processing_error,
+        }
 
 
 def save_uploaded_pdf(filename: str, user_id: str, pdf_bytes: bytes) -> uuid.UUID:
@@ -216,6 +264,8 @@ def save_uploaded_pdf(filename: str, user_id: str, pdf_bytes: bytes) -> uuid.UUI
         content_type="application/pdf",
         pdf_bytes=pdf_bytes,
         status="Processing",
+        sha256_fingerprint=fingerprint_pdf(pdf_bytes),
+        processing_error=None,
     )
     with SessionLocal() as db:
         db.add(document)
@@ -232,7 +282,10 @@ def get_document_status(document_id: uuid.UUID, user_id: str) -> dict:
         ))
         if document is None:
             raise DocumentNotFound
-        return {"document_id": str(document.id), "filename": document.filename, "status": document.status}
+        return {
+            "document_id": str(document.id), "filename": document.filename,
+            "status": document.status, "processing_error": document.processing_error,
+        }
 
 
 def get_original_pdf(document_id: uuid.UUID, user_id: str) -> tuple[str, bytes]:
@@ -314,6 +367,11 @@ def ocr_pdf_page(rendered_page) -> str:
         bitmap.close()
 
 
+def delete_document_vectors(document_id: uuid.UUID) -> None:
+    """Remove all indexed chunks for one PostgreSQL document record."""
+    chunks_collection.delete(where={"document_id": str(document_id)})
+
+
 def ingest_document(document_id: uuid.UUID) -> None:
     with SessionLocal() as db:
         document = db.get(Document, document_id)
@@ -363,13 +421,178 @@ def ingest_document(document_id: uuid.UUID) -> None:
                 chunks_collection.add(ids=ids, documents=texts, metadatas=metadatas, embeddings=vectors)
 
             document.status = "Ready"
+            document.processing_error = None
             db.commit()
-        except Exception:
+        except Exception as exc:
             db.rollback()
+            cleanup_error = None
+            try:
+                delete_document_vectors(document_id)
+            except Exception as cleanup_exc:
+                cleanup_error = cleanup_exc
             document = db.get(Document, document_id)
             if document:
                 document.status = "Error"
+                error_message = str(exc) or exc.__class__.__name__
+                if cleanup_error:
+                    error_message += f"; vector cleanup failed: {cleanup_error}"
+                document.processing_error = error_message[:2000]
                 db.commit()
+
+
+def retry_document_ingestion(document_id: uuid.UUID, user_id: str) -> dict:
+    """Reset a failed upload so its saved PDF can be ingested again."""
+    with SessionLocal() as db:
+        document = db.scalar(select(Document).where(
+            Document.id == document_id, Document.user_id == user_id
+        ))
+        if document is None:
+            raise DocumentNotFound
+        if document.status != "Error":
+            raise DocumentNotRetryable
+        delete_document_vectors(document_id)
+        db.execute(delete(IssueFlag).where(
+            IssueFlag.document_id == document_id, IssueFlag.user_id == user_id
+        ))
+        db.execute(delete(IssueAnalysis).where(
+            IssueAnalysis.document_id == document_id, IssueAnalysis.user_id == user_id
+        ))
+        db.execute(delete(ClauseSummary).where(
+            ClauseSummary.document_id == document_id, ClauseSummary.user_id == user_id
+        ))
+        db.execute(delete(DocumentSummary).where(
+            DocumentSummary.document_id == document_id, DocumentSummary.user_id == user_id
+        ))
+        db.execute(delete(Clause).where(Clause.document_id == document_id))
+        document.status = "Processing"
+        document.processing_error = None
+        db.commit()
+    return get_document_status(document_id, user_id)
+
+
+def prepare_document_index_rebuild(document_id: uuid.UUID, user_id: str) -> None:
+    """Mark a ready document as processing before rebuilding its Chroma index."""
+    with SessionLocal() as db:
+        document = db.scalar(select(Document).where(
+            Document.id == document_id, Document.user_id == user_id
+        ))
+        if document is None:
+            raise DocumentNotFound
+        if document.status != "Ready":
+            raise DocumentNotReady
+        document.status = "Processing"
+        document.processing_error = None
+        db.commit()
+
+
+def rebuild_document_index(document_id: uuid.UUID, user_id: str) -> None:
+    """Recreate Chroma vectors from the PostgreSQL clause text, or re-extract the saved PDF."""
+    try:
+        with SessionLocal() as db:
+            document = db.scalar(select(Document).where(
+                Document.id == document_id, Document.user_id == user_id
+            ))
+            if document is None:
+                return
+            clauses = db.scalars(select(Clause).where(
+                Clause.document_id == document_id, Clause.user_id == user_id
+            ).order_by(Clause.page_number, Clause.clause_order, Clause.id)).all()
+            clause_data = [
+                (clause.id, clause.page_number, clause.clause_type, clause.full_text)
+                for clause in clauses
+            ]
+
+        delete_document_vectors(document_id)
+        if not clause_data:
+            # PostgreSQL has no extracted text for this record; re-extract from its saved PDF.
+            ingest_document(document_id)
+            return
+
+        chunk_ids: list[str] = []
+        chunk_texts: list[str] = []
+        metadatas: list[dict] = []
+        for clause_id, page_number, clause_type, full_text in clause_data:
+            for chunk_text in split_chunks(full_text):
+                chunk_ids.append(str(uuid.uuid4()))
+                chunk_texts.append(chunk_text)
+                metadatas.append({
+                    "user_id": user_id,
+                    "document_id": str(document_id),
+                    "clause_id": str(clause_id),
+                    "page_number": page_number,
+                    "clause_type": clause_type,
+                })
+        if chunk_texts:
+            if embedder is None:
+                raise RuntimeError("Embedding model has not been initialized")
+            vectors = embedder.encode(chunk_texts, normalize_embeddings=True).tolist()
+            chunks_collection.add(
+                ids=chunk_ids, documents=chunk_texts, metadatas=metadatas, embeddings=vectors
+            )
+        with SessionLocal() as db:
+            document = db.scalar(select(Document).where(
+                Document.id == document_id, Document.user_id == user_id
+            ))
+            if document is None:
+                delete_document_vectors(document_id)
+                return
+            document.status = "Ready"
+            document.processing_error = None
+            db.commit()
+    except Exception as exc:
+        cleanup_error = None
+        try:
+            delete_document_vectors(document_id)
+        except Exception as cleanup_exc:
+            cleanup_error = cleanup_exc
+        with SessionLocal() as db:
+            document = db.scalar(select(Document).where(
+                Document.id == document_id, Document.user_id == user_id
+            ))
+            if document:
+                document.status = "Error"
+                message = f"Index rebuild failed: {exc or exc.__class__.__name__}"
+                if cleanup_error:
+                    message += f"; vector cleanup failed: {cleanup_error}"
+                document.processing_error = message[:2000]
+                db.commit()
+
+
+def delete_document(document_id: uuid.UUID, user_id: str) -> None:
+    """Delete a user's document and all associated PostgreSQL and Chroma data."""
+    with SessionLocal() as db:
+        document = db.scalar(select(Document).where(
+            Document.id == document_id, Document.user_id == user_id
+        ))
+        if document is None:
+            raise DocumentNotFound
+
+        # Clean the search index first. If this fails, keep the PostgreSQL source record.
+        delete_document_vectors(document_id)
+        db.execute(delete(DocumentComparison).where(
+            DocumentComparison.user_id == user_id,
+            or_(
+                DocumentComparison.document_a_id == document_id,
+                DocumentComparison.document_b_id == document_id,
+            ),
+        ))
+        db.execute(delete(IssueFlag).where(
+            IssueFlag.document_id == document_id, IssueFlag.user_id == user_id
+        ))
+        db.execute(delete(IssueAnalysis).where(
+            IssueAnalysis.document_id == document_id, IssueAnalysis.user_id == user_id
+        ))
+        db.execute(delete(ClauseSummary).where(
+            ClauseSummary.document_id == document_id, ClauseSummary.user_id == user_id
+        ))
+        db.execute(delete(DocumentSummary).where(
+            DocumentSummary.document_id == document_id, DocumentSummary.user_id == user_id
+        ))
+        db.execute(delete(Clause).where(
+            Clause.document_id == document_id, Clause.user_id == user_id
+        ))
+        db.delete(document)
+        db.commit()
 
 
 def answer_question(document_id: uuid.UUID, user_id: str, question: str) -> dict:
@@ -872,7 +1095,7 @@ def list_documents(user_id: str) -> list[dict]:
         ).order_by(Document.filename, Document.id)).all()
         return [{
             "document_id": str(document.id), "filename": document.filename,
-            "status": document.status,
+            "status": document.status, "processing_error": document.processing_error,
         } for document in documents]
 
 

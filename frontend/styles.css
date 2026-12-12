@@ -1371,3 +1371,19 @@ button[hidden]{display:none!important}
   .logout-button{min-height:34px;padding:7px 11px}
   .auth-card{padding:24px 20px}
 }
+
+/* Document processing actions and failure details */
+.document-row{grid-template-columns:34px minmax(0,1fr) auto;align-items:center}
+.document-details{gap:4px}
+.document-actions{display:flex;align-items:center;justify-content:flex-end;gap:5px;flex-wrap:wrap}
+.document-actions .select-document,.document-action{min-height:30px;padding:5px 8px;border:1px solid #e2e9e3;border-radius:6px;background:#fff;color:#526158;font:600 11px Inter,"Segoe UI",Arial,sans-serif;cursor:pointer}
+.document-actions .select-document:hover,.document-action:hover{border-color:#c6ddd0;color:var(--green);background:#f1f7f3}
+.document-action:disabled{opacity:.55;cursor:wait}
+.document-delete{color:#955a56}
+.document-error{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;color:#9b514c;font-size:12px;line-height:1.35}
+.status-label.error{color:#a04d49}
+@media(max-width:430px){
+  .document-row{grid-template-columns:31px minmax(0,1fr);gap:7px}
+  .document-row .document-actions{grid-column:2;justify-content:flex-start}
+  .document-row .select-document{grid-column:auto;grid-row:auto}
+}
