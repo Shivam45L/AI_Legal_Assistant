@@ -29,12 +29,23 @@ const documentCountLabel = document.querySelector("#documentCountLabel");
 const totalDocuments = document.querySelector("#totalDocuments");
 const readyDocuments = document.querySelector("#readyDocuments");
 const processingDocuments = document.querySelector("#processingDocuments");
+const attentionDocumentsCount = document.querySelector("#attentionDocuments");
+const dashboardGreeting = document.querySelector("#dashboardGreeting");
+const dashboardGetStarted = document.querySelector("#dashboardGetStarted");
+const continuePanel = document.querySelector("#continuePanel");
+const recentPanel = document.querySelector("#recentPanel");
+const recentDocuments = document.querySelector("#recentDocuments");
+const attentionPanel = document.querySelector("#attentionPanel");
+const attentionList = document.querySelector("#attentionList");
 const logoutButton = document.querySelector("#logoutButton");
 
 let activeDocumentId = null;
 let activeComparisonId = null;
 let ready = false;
 let knownDocuments = [];
+let dashboardRefreshTimer = null;
+let documentsRefreshInFlight = false;
+let dashboardRenderSequence = 0;
 const DOCUMENT_STORAGE_KEY = "lexai.activeDocumentId";
 
 function readSetting(key) {
@@ -87,6 +98,8 @@ function updateCompareButton() {
 }
 
 async function refreshDocuments() {
+  if (documentsRefreshInFlight) return;
+  documentsRefreshInFlight = true;
   const previousA = compareDocumentA.value || readSetting("lexai.compareDocumentA") || "";
   const previousB = compareDocumentB.value || readSetting("lexai.compareDocumentB") || "";
   try {
@@ -97,6 +110,7 @@ async function refreshDocuments() {
     totalDocuments.textContent = String(knownDocuments.length);
     readyDocuments.textContent = String(knownDocuments.filter(document => document.status === "Ready").length);
     processingDocuments.textContent = String(knownDocuments.filter(document => document.status === "Processing").length);
+    attentionDocumentsCount.textContent = String(knownDocuments.filter(document => document.status === "Error").length);
     renderDocuments();
     for (const select of [compareDocumentA, compareDocumentB]) {
       const previous = select === compareDocumentA ? previousA : previousB;
@@ -117,6 +131,226 @@ async function refreshDocuments() {
   } catch (error) {
     comparisonStatus.textContent = error.message;
     compareButton.disabled = true;
+  } finally {
+    documentsRefreshInFlight = false;
+    renderDashboard();
+    syncDashboardRefreshTimer();
+  }
+}
+
+function isDashboardRoute() {
+  const path = window.location.pathname.replace(/\/+$/, "") || "/";
+  return path === "/" || path === "/dashboard";
+}
+
+function syncDashboardRefreshTimer() {
+  const shouldRefresh = isDashboardRoute() && knownDocuments.some(item => item.status === "Processing");
+  if (shouldRefresh && dashboardRefreshTimer === null) {
+    dashboardRefreshTimer = window.setInterval(() => {
+      if (!documentsRefreshInFlight) refreshDocuments();
+    }, 3000);
+  } else if (!shouldRefresh && dashboardRefreshTimer !== null) {
+    window.clearInterval(dashboardRefreshTimer);
+    dashboardRefreshTimer = null;
+  }
+}
+
+function dashboardStatusLabel(status) {
+  const label = document.createElement("span");
+  label.className = `status-label ${String(status || "").toLowerCase()}`;
+  label.textContent = status || "Unknown";
+  return label;
+}
+
+function dashboardUploadedDate(documentItem) {
+  const time = document.createElement("time");
+  time.className = "dashboard-uploaded-date";
+  const date = new Date(documentItem.created_at || "");
+  if (Number.isNaN(date.getTime())) {
+    time.textContent = "Upload date unavailable";
+  } else {
+    time.dateTime = date.toISOString();
+    time.textContent = `Uploaded ${date.toLocaleDateString(undefined, {
+      year: "numeric", month: "short", day: "numeric",
+    })}`;
+  }
+  return time;
+}
+
+function readableState(state) {
+  const value = String(state || "NotStarted");
+  if (value === "NotStarted") return "Not started";
+  return value.charAt(0).toUpperCase() + value.slice(1).toLowerCase();
+}
+
+async function readDashboardState(url) {
+  try {
+    const response = await apiFetch(url);
+    const state = await response.json();
+    return response.ok ? state : { status: "Error" };
+  } catch {
+    return { status: "Error" };
+  }
+}
+
+function renderContinueCard(selectedDocument) {
+  continuePanel.replaceChildren();
+  const heading = document.createElement("div");
+  heading.className = "dashboard-panel-heading";
+  const titleGroup = document.createElement("div");
+  const eyebrow = document.createElement("p");
+  eyebrow.className = "eyebrow";
+  eyebrow.textContent = "SELECTED DOCUMENT";
+  const title = document.createElement("h3");
+  title.id = "continueTitle";
+  title.textContent = "Continue where you left off";
+  titleGroup.append(eyebrow, title);
+  heading.append(titleGroup);
+  continuePanel.append(heading);
+
+  if (!selectedDocument) {
+    const message = document.createElement("p");
+    message.className = "dashboard-empty-selection";
+    message.textContent = "Choose a document to continue your review.";
+    const link = document.createElement("a");
+    link.className = "button button-primary";
+    link.href = "/my-documents";
+    link.textContent = "Choose a document";
+    continuePanel.append(message, link);
+    return;
+  }
+
+  const documentTitle = document.createElement("h4");
+  documentTitle.className = "dashboard-selected-name";
+  documentTitle.textContent = selectedDocument.filename;
+  const meta = document.createElement("div");
+  meta.className = "dashboard-selected-meta";
+  meta.append(dashboardStatusLabel(selectedDocument.status), dashboardUploadedDate(selectedDocument));
+  continuePanel.append(documentTitle, meta);
+
+  const actions = document.createElement("nav");
+  actions.className = "dashboard-feature-links";
+  actions.setAttribute("aria-label", "Continue with selected document");
+  const links = [
+    ["Ask a question", "/legal-assistant"],
+    ["Summarize", "/document-analysis"],
+    ["Review risks", "/risk-assessment"],
+    ["Compare", "/document-comparison"],
+  ];
+  for (const [label, href] of links) {
+    const link = document.createElement("a");
+    link.href = href;
+    link.textContent = label;
+    actions.append(link);
+  }
+  continuePanel.append(actions);
+
+  const stateList = document.createElement("div");
+  stateList.className = "dashboard-review-states";
+  const summary = document.createElement("p");
+  summary.id = "dashboardSummaryState";
+  summary.textContent = `Summary: ${selectedDocument.status === "Ready" ? "Loading…" : "Not started"}`;
+  const risks = document.createElement("p");
+  risks.id = "dashboardRiskState";
+  risks.textContent = `Risk review: ${selectedDocument.status === "Ready" ? "Loading…" : "Not started"}`;
+  stateList.append(summary, risks);
+  continuePanel.append(stateList);
+}
+
+function renderRecentDocuments() {
+  recentDocuments.replaceChildren();
+  const newest = [...knownDocuments]
+    .sort((left, right) => {
+      const leftTime = Date.parse(left.created_at || "") || 0;
+      const rightTime = Date.parse(right.created_at || "") || 0;
+      return rightTime - leftTime;
+    })
+    .slice(0, 5);
+
+  for (const item of newest) {
+    const row = document.createElement("article");
+    row.className = "dashboard-document-row";
+    const details = document.createElement("div");
+    details.className = "dashboard-document-details";
+    const filename = document.createElement("strong");
+    filename.textContent = item.filename;
+    const meta = document.createElement("div");
+    meta.className = "dashboard-document-meta";
+    meta.append(dashboardStatusLabel(item.status), dashboardUploadedDate(item));
+    details.append(filename, meta);
+    const useButton = document.createElement("button");
+    useButton.className = "select-document";
+    useButton.type = "button";
+    useButton.textContent = "Use";
+    useButton.setAttribute("aria-label", `Use ${item.filename}`);
+    useButton.addEventListener("click", () => selectDocument(item));
+    row.append(details, useButton);
+    recentDocuments.append(row);
+  }
+}
+
+function renderAttentionDocuments() {
+  attentionList.replaceChildren();
+  const needsAttention = knownDocuments.filter(item => item.status === "Error" || item.status === "Processing");
+  attentionPanel.classList.toggle("hidden", needsAttention.length === 0);
+  for (const item of needsAttention) {
+    const row = document.createElement("article");
+    row.className = "dashboard-attention-row";
+    const heading = document.createElement("div");
+    heading.className = "dashboard-attention-heading";
+    const filename = document.createElement("strong");
+    filename.textContent = item.filename;
+    heading.append(filename, dashboardStatusLabel(item.status));
+    row.append(heading);
+    if (item.status === "Error") {
+      const error = document.createElement("p");
+      error.className = "dashboard-processing-error";
+      error.textContent = item.processing_error || "Document processing failed. Retry when ready.";
+      const retry = document.createElement("button");
+      retry.className = "button button-quiet document-retry";
+      retry.type = "button";
+      retry.textContent = "Retry";
+      retry.setAttribute("aria-label", `Retry processing ${item.filename}`);
+      retry.addEventListener("click", () => retryDocument(item));
+      row.append(error, retry);
+    }
+    attentionList.append(row);
+  }
+}
+
+async function renderDashboard() {
+  if (!isDashboardRoute()) return;
+  const renderId = ++dashboardRenderSequence;
+  const hasDocuments = knownDocuments.length > 0;
+  dashboardGetStarted.classList.toggle("hidden", hasDocuments);
+  continuePanel.classList.toggle("hidden", !hasDocuments);
+  recentPanel.classList.toggle("hidden", !hasDocuments);
+  const selectedDocument = knownDocuments.find(item => item.document_id === activeDocumentId) || null;
+  if (hasDocuments) {
+    renderContinueCard(selectedDocument);
+    renderRecentDocuments();
+  } else {
+    continuePanel.replaceChildren();
+    recentDocuments.replaceChildren();
+  }
+  renderAttentionDocuments();
+
+  if (!selectedDocument || selectedDocument.status !== "Ready") return;
+  const [summaryState, clientRiskState, vendorRiskState] = await Promise.all([
+    readDashboardState(`/documents/${selectedDocument.document_id}/summary`),
+    readDashboardState(`/documents/${selectedDocument.document_id}/issues?perspective=client`),
+    readDashboardState(`/documents/${selectedDocument.document_id}/issues?perspective=vendor`),
+  ]);
+  if (renderId !== dashboardRenderSequence || activeDocumentId !== selectedDocument.document_id) return;
+  const summaryLabel = document.querySelector("#dashboardSummaryState");
+  const riskLabel = document.querySelector("#dashboardRiskState");
+  if (summaryLabel) summaryLabel.textContent = `Summary: ${readableState(summaryState.status)}`;
+  if (riskLabel) {
+    const riskStates = [clientRiskState.status, vendorRiskState.status];
+    const riskStatus = riskStates.includes("Ready") ? "Ready" :
+      riskStates.includes("Processing") ? "Processing" :
+        riskStates.includes("Error") ? "Error" : "NotStarted";
+    riskLabel.textContent = `Risk review: ${readableState(riskStatus)}`;
   }
 }
 
@@ -219,6 +453,7 @@ function selectDocument(item) {
       "Document processing is in progress.";
   uploadMessage.classList.remove("error");
   renderDocuments();
+  renderDashboard();
   if (item.status === "Processing") updateStatus();
 }
 
@@ -243,7 +478,7 @@ async function watchDocumentProcessing(documentId) {
 }
 
 async function retryDocument(item) {
-  const button = [...documentsList.querySelectorAll("button")].find(
+  const button = [...document.querySelectorAll(".document-retry")].find(
     candidate => candidate.getAttribute("aria-label") === `Retry processing ${item.filename}`
   );
   if (button) button.disabled = true;
@@ -307,6 +542,7 @@ async function removeDocument(item) {
       activeComparisonId = null;
     }
     await refreshDocuments();
+    renderDashboard();
     uploadMessage.textContent = `Deleted ${item.filename}.`;
     uploadMessage.classList.remove("error");
   } catch (error) {
@@ -359,34 +595,51 @@ function activateCurrentView() {
   logoutButton.hidden = !route.dashboard;
   document.title = `${route.title} — LexAI`;
   document.body.classList.toggle("dashboard-route", Boolean(route.dashboard));
+  syncDashboardRefreshTimer();
   return true;
+}
+
+async function loadDashboardGreeting() {
+  try {
+    const response = await apiFetch("/auth/me");
+    const result = await response.json();
+    if (!response.ok || !result.identifier) return;
+    const identifier = result.identifier;
+    const name = identifier.includes("@") ? identifier.split("@")[0] : identifier;
+    dashboardGreeting.textContent = `Welcome back, ${name}`;
+  } catch {
+    dashboardGreeting.textContent = "Welcome back";
+  }
 }
 
 async function initializePage() {
   perspectiveInput.value = readSetting("lexai.perspective") || "";
   if (!activateCurrentView()) return;
+  await loadDashboardGreeting();
   await refreshDocuments();
 
   const savedDocumentId = readSetting(DOCUMENT_STORAGE_KEY);
-  if (!savedDocumentId) return;
-  try {
-    const response = await apiFetch(`/documents/${savedDocumentId}`);
-    if (!response.ok) throw new Error("Saved document selection is unavailable");
-    const savedDocument = await response.json();
-    activeDocumentId = savedDocument.document_id;
-    documentName.textContent = savedDocument.filename;
-    documentStatus.textContent = savedDocument.status;
-    activeDocumentContext.classList.remove("hidden");
-    setStatus(savedDocument.status);
-    renderDocuments();
-    if (savedDocument.status === "Processing") await updateStatus();
-  } catch {
-    activeDocumentId = null;
-    ready = false;
-    removeSetting(DOCUMENT_STORAGE_KEY);
-    activeDocumentContext.classList.add("hidden");
+  if (savedDocumentId) {
+    try {
+      const response = await apiFetch(`/documents/${savedDocumentId}`);
+      if (!response.ok) throw new Error("Saved document selection is unavailable");
+      const savedDocument = await response.json();
+      activeDocumentId = savedDocument.document_id;
+      documentName.textContent = savedDocument.filename;
+      documentStatus.textContent = savedDocument.status;
+      activeDocumentContext.classList.remove("hidden");
+      setStatus(savedDocument.status);
+      renderDocuments();
+      if (savedDocument.status === "Processing") await updateStatus();
+    } catch {
+      activeDocumentId = null;
+      ready = false;
+      removeSetting(DOCUMENT_STORAGE_KEY);
+      activeDocumentContext.classList.add("hidden");
+    }
+    await restoreCurrentPageData();
   }
-  await restoreCurrentPageData();
+  renderDashboard();
 }
 
 async function restoreCurrentPageData() {

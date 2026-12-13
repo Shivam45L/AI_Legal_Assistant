@@ -6,6 +6,7 @@ import os
 import re
 import uuid
 import time
+from datetime import datetime
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from io import BytesIO
@@ -19,7 +20,7 @@ from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from PyPDF2 import PdfReader
 from sentence_transformers import SentenceTransformer
-from sqlalchemy import Integer, LargeBinary, String, Text, create_engine, delete, or_, select, text
+from sqlalchemy import DateTime, Integer, LargeBinary, String, Text, create_engine, delete, func, or_, select, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
@@ -108,6 +109,9 @@ class Document(Base):
     status: Mapped[str] = mapped_column(String, default="Processing", index=True)
     sha256_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     processing_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class Clause(Base):
@@ -207,6 +211,10 @@ def initialize() -> None:
         connection.execute(text("ALTER TABLE clauses ADD COLUMN IF NOT EXISTS clause_order INTEGER"))
         connection.execute(text("ALTER TABLE documents ADD COLUMN IF NOT EXISTS sha256_fingerprint VARCHAR(64)"))
         connection.execute(text("ALTER TABLE documents ADD COLUMN IF NOT EXISTS processing_error TEXT"))
+        connection.execute(text(
+            "ALTER TABLE documents ADD COLUMN IF NOT EXISTS "
+            "created_at TIMESTAMPTZ NOT NULL DEFAULT now()"
+        ))
         connection.execute(text(
             "CREATE INDEX IF NOT EXISTS documents_user_sha256_idx "
             "ON documents (user_id, sha256_fingerprint)"
@@ -1096,6 +1104,7 @@ def list_documents(user_id: str) -> list[dict]:
         return [{
             "document_id": str(document.id), "filename": document.filename,
             "status": document.status, "processing_error": document.processing_error,
+            "created_at": document.created_at.isoformat(),
         } for document in documents]
 
 

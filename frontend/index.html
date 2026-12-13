@@ -27,17 +27,39 @@
         <div><p class="eyebrow">LEGAL DOCUMENT INTELLIGENCE</p><h1 id="pageTitle">Dashboard</h1></div>
         <div class="topbar-right"><span id="activeDocumentContext" class="active-document-context hidden"><span id="statusDot" class="status-dot"></span><strong id="documentName">No document selected</strong><span id="documentStatus">Select a document</span></span><button id="logoutButton" class="button button-quiet logout-button" type="button" hidden>Log out</button></div>
       </header>
-      <div class="stats-strip" aria-label="Document counts"><span><strong id="totalDocuments">0</strong> documents</span><span><strong id="readyDocuments">0</strong> ready</span><span><strong id="processingDocuments">0</strong> processing</span></div>
-
       <section id="dashboardPage" class="page-view active">
-        <div class="welcome-row"><div><p class="eyebrow">YOUR WORKSPACE</p><h2>Review contracts with context.</h2><p>Choose a task to open its own workspace. Your document selection stays available as you move between tools.</p></div><a class="button button-primary welcome-action" href="/my-documents">Open documents <span aria-hidden="true">↘</span></a></div>
-        <div class="quick-links" aria-label="Available workspace tools">
-          <a class="quick-link" href="/my-documents"><span class="quick-link-icon icon-mint">▤</span><span><strong>My documents</strong><small>Upload and select a PDF</small></span><span class="quick-arrow">→</span></a>
-          <a class="quick-link" href="/document-analysis"><span class="quick-link-icon icon-lilac">≡</span><span><strong>AI document analysis</strong><small>Summarize all clauses</small></span><span class="quick-arrow">→</span></a>
-          <a class="quick-link" href="/legal-assistant"><span class="quick-link-icon icon-mint">⌕</span><span><strong>Legal assistant</strong><small>Ask about your document</small></span><span class="quick-arrow">→</span></a>
-          <a class="quick-link" href="/risk-assessment"><span class="quick-link-icon icon-amber">◇</span><span><strong>Risk assessment</strong><small>Review from your perspective</small></span><span class="quick-arrow">→</span></a>
-          <a class="quick-link" href="/document-comparison"><span class="quick-link-icon icon-lilac">⇄</span><span><strong>Compare documents</strong><small>Review two contract versions</small></span><span class="quick-arrow">→</span></a>
+        <div class="dashboard-greeting">
+          <div><p class="eyebrow">YOUR WORKSPACE</p><h2 id="dashboardGreeting">Welcome back</h2><p>Your recent contract work and processing status.</p></div>
+          <a class="button button-primary dashboard-upload-link" href="/my-documents">Upload PDF <span aria-hidden="true">↑</span></a>
         </div>
+        <div class="dashboard-stats" aria-label="Document counts">
+          <article class="dashboard-stat"><span class="dashboard-stat-label">Documents</span><strong id="totalDocuments">0</strong></article>
+          <article class="dashboard-stat"><span class="dashboard-stat-label">Ready</span><strong id="readyDocuments">0</strong></article>
+          <article class="dashboard-stat"><span class="dashboard-stat-label">Processing</span><strong id="processingDocuments">0</strong></article>
+          <article class="dashboard-stat"><span class="dashboard-stat-label">Needs attention</span><strong id="attentionDocuments">0</strong></article>
+        </div>
+        <div class="dashboard-grid">
+          <div class="dashboard-main-column">
+            <section id="dashboardGetStarted" class="panel dashboard-panel hidden" aria-labelledby="getStartedTitle">
+              <div class="dashboard-panel-heading"><div><p class="eyebrow">GET STARTED</p><h3 id="getStartedTitle">Your first review</h3></div></div>
+              <ol class="getting-started-list">
+                <li><span>1</span><a href="/my-documents"><strong>Upload a PDF</strong><small>Add a contract to your workspace</small></a></li>
+                <li><span>2</span><a href="/legal-assistant"><strong>Ask a question</strong><small>Find an answer with citations</small></a></li>
+                <li><span>3</span><a href="/risk-assessment"><strong>Review risks</strong><small>See issues from your perspective</small></a></li>
+              </ol>
+            </section>
+            <section id="continuePanel" class="panel dashboard-panel hidden" aria-labelledby="continueTitle"></section>
+            <section id="recentPanel" class="panel dashboard-panel hidden" aria-labelledby="recentTitle">
+              <div class="dashboard-panel-heading"><div><p class="eyebrow">YOUR LIBRARY</p><h3 id="recentTitle">Recent documents</h3></div><a class="dashboard-view-all" href="/my-documents">View all</a></div>
+              <div id="recentDocuments" class="dashboard-document-list"></div>
+            </section>
+          </div>
+          <aside id="attentionPanel" class="panel dashboard-panel hidden" aria-labelledby="attentionTitle">
+            <div class="dashboard-panel-heading"><div><p class="eyebrow">PROCESSING STATUS</p><h3 id="attentionTitle">Needs attention</h3></div></div>
+            <div id="attentionList" class="dashboard-attention-list"></div>
+          </aside>
+        </div>
+        <p class="dashboard-disclaimer">LexAI gives AI-assisted analysis, not legal advice. Document text is sent to Groq to generate answers.</p>
       </section>
 
       <section id="documentsPage" class="page-view">

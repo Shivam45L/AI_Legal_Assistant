@@ -65,6 +65,11 @@ def require_page_session(request: Request) -> bool:
     return auth.get_session_identifier(request.cookies.get(auth.SESSION_COOKIE_NAME)) is not None
 
 
+@app.get("/auth/me")
+def current_user(user_id: Annotated[str, Depends(current_user_id)]):
+    return {"identifier": user_id}
+
+
 @app.get("/login", include_in_schema=False)
 def login_page():
     return FileResponse(FRONTEND_DIR / "login.html")
