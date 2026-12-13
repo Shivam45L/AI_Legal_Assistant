@@ -3,6 +3,15 @@ const fileInput = document.querySelector("#pdfFile");
 const questionForm = document.querySelector("#questionForm");
 const questionInput = document.querySelector("#question");
 const askButton = document.querySelector("#askButton");
+const assistantUnavailable = document.querySelector("#assistantUnavailable");
+const sourceCitationChips = document.querySelector("#sourceCitationChips");
+const sourceEmptyState = document.querySelector("#sourceEmptyState");
+const sourceFrameWrap = document.querySelector("#sourceFrameWrap");
+const sourceFrame = document.querySelector("#sourceFrame");
+const sourceSnippet = document.querySelector("#sourceSnippet");
+const previousCitationButton = document.querySelector("#previousCitation");
+const nextCitationButton = document.querySelector("#nextCitation");
+const openCitationTabButton = document.querySelector("#openCitationTab");
 const activeDocumentContext = document.querySelector("#activeDocumentContext");
 const documentName = document.querySelector("#documentName");
 const documentStatus = document.querySelector("#documentStatus");
@@ -20,6 +29,7 @@ const extractedValues = document.querySelector("#extractedValues");
 const compareDocumentA = document.querySelector("#compareDocumentA");
 const compareDocumentB = document.querySelector("#compareDocumentB");
 const compareButton = document.querySelector("#compareButton");
+const swapComparisonButton = document.querySelector("#swapComparisonButton");
 const refreshDocumentsButton = document.querySelector("#refreshDocumentsButton");
 const comparisonStatus = document.querySelector("#comparisonStatus");
 const comparisonResults = document.querySelector("#comparisonResults");
@@ -38,14 +48,25 @@ const recentDocuments = document.querySelector("#recentDocuments");
 const attentionPanel = document.querySelector("#attentionPanel");
 const attentionList = document.querySelector("#attentionList");
 const logoutButton = document.querySelector("#logoutButton");
+const accountMenuButton = document.querySelector("#accountMenuButton");
+const accountPopover = document.querySelector("#accountPopover");
+const accountAvatar = document.querySelector("#accountAvatar");
+const accountIdentifier = document.querySelector("#accountIdentifier");
+const dashboardHeroSummary = document.querySelector("#dashboardHeroSummary");
+const dashboardWorkRow = document.querySelector("#dashboardWorkRow");
 
 let activeDocumentId = null;
 let activeComparisonId = null;
+let activeComparisonFilter = "all";
+let currentComparisonState = null;
 let ready = false;
 let knownDocuments = [];
 let dashboardRefreshTimer = null;
 let documentsRefreshInFlight = false;
 let dashboardRenderSequence = 0;
+let currentCitations = [];
+let currentCitationIndex = -1;
+let sourceBlobUrl = null;
 const DOCUMENT_STORAGE_KEY = "lexai.activeDocumentId";
 
 function readSetting(key) {
@@ -86,8 +107,17 @@ function setStatus(status) {
   if (status === "Error") statusDot.classList.add("error");
   ready = status === "Ready";
   askButton.disabled = !ready;
+  updateAssistantAvailability();
   summarizeButton.disabled = !ready;
   analyzeIssuesButton.disabled = !ready || !perspectiveInput.value;
+}
+
+function updateAssistantAvailability() {
+  if (!assistantUnavailable) return;
+  const canAsk = Boolean(activeDocumentId && ready);
+  assistantUnavailable.hidden = canAsk;
+  questionInput.disabled = !canAsk;
+  askButton.disabled = !canAsk;
 }
 
 function updateCompareButton() {
@@ -96,6 +126,19 @@ function updateCompareButton() {
   const b = byId.get(compareDocumentB.value);
   compareButton.disabled = !a || !b || a.document_id === b.document_id || a.status !== "Ready" || b.status !== "Ready";
 }
+
+swapComparisonButton.addEventListener("click", () => {
+  const valueA = compareDocumentA.value;
+  compareDocumentA.value = compareDocumentB.value;
+  compareDocumentB.value = valueA;
+  saveSetting("lexai.compareDocumentA", compareDocumentA.value);
+  saveSetting("lexai.compareDocumentB", compareDocumentB.value);
+  removeSetting("lexai.activeComparisonId");
+  activeComparisonId = null;
+  currentComparisonState = null;
+  comparisonResults.replaceChildren();
+  updateCompareButton();
+});
 
 async function refreshDocuments() {
   if (documentsRefreshInFlight) return;
@@ -157,9 +200,21 @@ function syncDashboardRefreshTimer() {
 
 function dashboardStatusLabel(status) {
   const label = document.createElement("span");
-  label.className = `status-label ${String(status || "").toLowerCase()}`;
+  const normalized = ["Ready", "Processing", "Error"].includes(status) ? status : "Not started";
+  label.className = `status-label lx-chip lx-chip-${normalized.toLowerCase().replaceAll(" ", "-")}`;
   label.textContent = status || "Unknown";
   return label;
+}
+
+function makeIcon(path, className = "lx-icon") {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.classList.add(className);
+  const shape = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  shape.setAttribute("d", path);
+  svg.append(shape);
+  return svg;
 }
 
 function dashboardUploadedDate(documentItem) {
@@ -183,6 +238,14 @@ function readableState(state) {
   return value.charAt(0).toUpperCase() + value.slice(1).toLowerCase();
 }
 
+function setStateBadge(element, state, prefix, readyText) {
+  const normalized = String(state || "NotStarted").toLowerCase();
+  const label = normalized === "ready" ? readyText : normalized === "processing" ? "Processing" : normalized === "error" ? "Failed" : "Not started";
+  element.className = `lx-state-badge lx-chip lx-chip-${normalized === "notstarted" ? "not-started" : normalized}`;
+  element.textContent = label;
+  element.setAttribute("aria-label", `${prefix}: ${label}`);
+}
+
 async function readDashboardState(url) {
   try {
     const response = await apiFetch(url);
@@ -195,13 +258,15 @@ async function readDashboardState(url) {
 
 function renderContinueCard(selectedDocument) {
   continuePanel.replaceChildren();
+  continuePanel.classList.add("lx-continue-card");
   const heading = document.createElement("div");
   heading.className = "dashboard-panel-heading";
   const titleGroup = document.createElement("div");
   const eyebrow = document.createElement("p");
   eyebrow.className = "eyebrow";
   eyebrow.textContent = "SELECTED DOCUMENT";
-  const title = document.createElement("h3");
+  const title = document.createElement("h2");
+  title.className = "lx-card-title";
   title.id = "continueTitle";
   title.textContent = "Continue where you left off";
   titleGroup.append(eyebrow, title);
@@ -220,41 +285,67 @@ function renderContinueCard(selectedDocument) {
     return;
   }
 
-  const documentTitle = document.createElement("h4");
-  documentTitle.className = "dashboard-selected-name";
+  const documentBlock = document.createElement("div");
+  documentBlock.className = "lx-selected-document";
+  const pdfBadge = document.createElement("span");
+  pdfBadge.className = "lx-pdf-badge";
+  pdfBadge.textContent = "PDF";
+  const documentInfo = document.createElement("div");
+  documentInfo.className = "lx-selected-info";
+  const documentEyebrow = document.createElement("p");
+  documentEyebrow.className = "eyebrow";
+  documentEyebrow.textContent = "SELECTED DOCUMENT";
+  const documentTitle = document.createElement("h2");
+  documentTitle.className = "dashboard-selected-name lx-document-title";
   documentTitle.textContent = selectedDocument.filename;
   const meta = document.createElement("div");
-  meta.className = "dashboard-selected-meta";
+  meta.className = "dashboard-selected-meta lx-selected-meta";
   meta.append(dashboardStatusLabel(selectedDocument.status), dashboardUploadedDate(selectedDocument));
-  continuePanel.append(documentTitle, meta);
+  documentInfo.append(documentEyebrow, documentTitle, meta);
+  documentBlock.append(pdfBadge, documentInfo);
+  const changeLink = document.createElement("a");
+  changeLink.className = "button button-quiet lx-change-document";
+  changeLink.href = "/my-documents";
+  changeLink.textContent = "Change document";
+  const documentHead = document.createElement("div");
+  documentHead.className = "lx-document-head";
+  documentHead.append(documentBlock, changeLink);
+  continuePanel.append(documentHead);
 
   const actions = document.createElement("nav");
-  actions.className = "dashboard-feature-links";
+  actions.className = "dashboard-feature-links lx-action-tiles";
   actions.setAttribute("aria-label", "Continue with selected document");
   const links = [
-    ["Ask a question", "/legal-assistant"],
-    ["Summarize", "/document-analysis"],
-    ["Review risks", "/risk-assessment"],
-    ["Compare", "/document-comparison"],
+    ["Ask a question", "/legal-assistant", "Get answers with page citations", "M12 20h9M12 4h9M4 9h1m-1 6h1m2-9v12", "question"],
+    ["Summarize", "/document-analysis", "Clause-by-clause summary", "M5 5h14M5 10h14M5 15h9M5 20h9", "summary"],
+    ["Review risks", "/risk-assessment", "Flag issues for your role", "M12 3l8 3v6c0 5-3.4 8.2-8 9-4.6-.8-8-4-8-9V6zM12 8v5M12 16h.01", "risks"],
+    ["Compare", "/document-comparison", "Match clauses against another version", "M4 8h14m-4-4 4 4-4 4M20 16H6m4-4-4 4 4 4", "compare"],
   ];
-  for (const [label, href] of links) {
+  for (const [label, href, description, icon, tileKey] of links) {
+    const tile = document.createElement("div");
+    tile.className = "lx-action-tile";
     const link = document.createElement("a");
+    link.className = "lx-action-link";
     link.href = href;
-    link.textContent = label;
-    actions.append(link);
+    const iconBox = document.createElement("span");
+    iconBox.className = "lx-action-icon";
+    iconBox.append(makeIcon(icon));
+    const titleText = document.createElement("strong");
+    titleText.textContent = label;
+    const desc = document.createElement("span");
+    desc.className = "lx-action-description";
+    desc.textContent = description;
+    link.append(iconBox, titleText, desc);
+    tile.append(link);
+    if (tileKey === "summary" || tileKey === "risks") {
+      const badge = document.createElement("span");
+      badge.id = tileKey === "summary" ? "dashboardSummaryState" : "dashboardRiskState";
+      setStateBadge(badge, selectedDocument.status === "Ready" ? "Processing" : "NotStarted", tileKey === "summary" ? "Summary" : "Risk review", tileKey === "summary" ? "Summary ready" : "Risks reviewed");
+      tile.append(badge);
+    }
+    actions.append(tile);
   }
   continuePanel.append(actions);
-
-  const stateList = document.createElement("div");
-  stateList.className = "dashboard-review-states";
-  const summary = document.createElement("p");
-  summary.id = "dashboardSummaryState";
-  summary.textContent = `Summary: ${selectedDocument.status === "Ready" ? "Loading…" : "Not started"}`;
-  const risks = document.createElement("p");
-  risks.id = "dashboardRiskState";
-  risks.textContent = `Risk review: ${selectedDocument.status === "Ready" ? "Loading…" : "Not started"}`;
-  stateList.append(summary, risks);
-  continuePanel.append(stateList);
 }
 
 function renderRecentDocuments() {
@@ -268,23 +359,53 @@ function renderRecentDocuments() {
     .slice(0, 5);
 
   for (const item of newest) {
-    const row = document.createElement("article");
-    row.className = "dashboard-document-row";
+    const row = document.createElement("tr");
+    row.className = "dashboard-document-row lx-table-row";
+    const documentCell = document.createElement("td");
+    documentCell.className = "lx-table-document";
+    const badge = document.createElement("span");
+    badge.className = "lx-table-pdf";
+    badge.textContent = "PDF";
     const details = document.createElement("div");
     details.className = "dashboard-document-details";
     const filename = document.createElement("strong");
     filename.textContent = item.filename;
-    const meta = document.createElement("div");
-    meta.className = "dashboard-document-meta";
-    meta.append(dashboardStatusLabel(item.status), dashboardUploadedDate(item));
-    details.append(filename, meta);
-    const useButton = document.createElement("button");
-    useButton.className = "select-document";
-    useButton.type = "button";
-    useButton.textContent = "Use";
-    useButton.setAttribute("aria-label", `Use ${item.filename}`);
-    useButton.addEventListener("click", () => selectDocument(item));
-    row.append(details, useButton);
+    details.append(filename);
+    documentCell.append(badge, details);
+    const statusCell = document.createElement("td");
+    statusCell.append(dashboardStatusLabel(item.status));
+    const dateCell = document.createElement("td");
+    dateCell.append(dashboardUploadedDate(item));
+    const actionCell = document.createElement("td");
+    actionCell.className = "lx-table-action";
+    const active = item.document_id === activeDocumentId;
+    if (item.status === "Error") {
+      const retry = document.createElement("button");
+      retry.className = "button button-quiet lx-table-button";
+      retry.type = "button";
+      retry.textContent = "Retry";
+      retry.addEventListener("click", () => retryDocument(item));
+      actionCell.append(retry);
+    } else if (item.status === "Processing") {
+      const useButton = document.createElement("button");
+      useButton.className = "button button-quiet lx-table-button";
+      useButton.type = "button";
+      useButton.textContent = "Use";
+      useButton.disabled = true;
+      actionCell.append(useButton);
+    } else if (active) {
+      actionCell.classList.add("lx-in-use");
+      actionCell.append(makeIcon("m5 12 4 4L19 6"), document.createTextNode("In use"));
+    } else {
+      const useButton = document.createElement("button");
+      useButton.className = "button button-quiet lx-table-button";
+      useButton.type = "button";
+      useButton.textContent = "Use";
+      useButton.setAttribute("aria-label", `Use ${item.filename}`);
+      useButton.addEventListener("click", () => selectDocument(item));
+      actionCell.append(useButton);
+    }
+    row.append(documentCell, statusCell, dateCell, actionCell);
     recentDocuments.append(row);
   }
 }
@@ -295,10 +416,11 @@ function renderAttentionDocuments() {
   attentionPanel.classList.toggle("hidden", needsAttention.length === 0);
   for (const item of needsAttention) {
     const row = document.createElement("article");
-    row.className = "dashboard-attention-row";
+    row.className = `dashboard-attention-row lx-attention-item ${item.status === "Error" ? "lx-attention-error" : "lx-attention-processing"}`;
     const heading = document.createElement("div");
     heading.className = "dashboard-attention-heading";
     const filename = document.createElement("strong");
+    filename.className = "lx-attention-filename";
     filename.textContent = item.filename;
     heading.append(filename, dashboardStatusLabel(item.status));
     row.append(heading);
@@ -307,12 +429,31 @@ function renderAttentionDocuments() {
       error.className = "dashboard-processing-error";
       error.textContent = item.processing_error || "Document processing failed. Retry when ready.";
       const retry = document.createElement("button");
-      retry.className = "button button-quiet document-retry";
+      retry.className = "button button-primary document-retry lx-small-action";
       retry.type = "button";
-      retry.textContent = "Retry";
+      retry.append(makeIcon("M20 11a8 8 0 0 0-14.9-4M4 4v4h4M4 13a8 8 0 0 0 14.9 4M20 20v-4h-4"), document.createTextNode("Retry"));
       retry.setAttribute("aria-label", `Retry processing ${item.filename}`);
       retry.addEventListener("click", () => retryDocument(item));
-      row.append(error, retry);
+      const remove = document.createElement("button");
+      remove.className = "button button-quiet lx-small-action lx-delete-action";
+      remove.type = "button";
+      remove.textContent = "Delete";
+      remove.addEventListener("click", () => removeDocument(item));
+      const actions = document.createElement("div");
+      actions.className = "lx-attention-actions";
+      actions.append(retry, remove);
+      row.append(error, actions);
+    } else {
+      const progress = document.createElement("div");
+      progress.className = "lx-progress-track";
+      progress.setAttribute("role", "progressbar");
+      progress.setAttribute("aria-label", `Processing ${item.filename}`);
+      const bar = document.createElement("span");
+      progress.append(bar);
+      const note = document.createElement("p");
+      note.className = "lx-processing-note";
+      note.textContent = "Extracting clauses. This updates on its own.";
+      row.append(progress, note);
     }
     attentionList.append(row);
   }
@@ -323,6 +464,7 @@ async function renderDashboard() {
   const renderId = ++dashboardRenderSequence;
   const hasDocuments = knownDocuments.length > 0;
   dashboardGetStarted.classList.toggle("hidden", hasDocuments);
+  dashboardWorkRow.classList.toggle("hidden", !hasDocuments);
   continuePanel.classList.toggle("hidden", !hasDocuments);
   recentPanel.classList.toggle("hidden", !hasDocuments);
   const selectedDocument = knownDocuments.find(item => item.document_id === activeDocumentId) || null;
@@ -334,6 +476,9 @@ async function renderDashboard() {
     recentDocuments.replaceChildren();
   }
   renderAttentionDocuments();
+  const attentionCount = knownDocuments.filter(item => item.status === "Error").length;
+  const count = knownDocuments.length;
+  dashboardHeroSummary.textContent = `${count} ${count === 1 ? "document" : "documents"} in your workspace.${attentionCount ? ` ${attentionCount} ${attentionCount === 1 ? "needs" : "need"} attention before you can review ${attentionCount === 1 ? "it" : "them"}.` : ""}`;
 
   if (!selectedDocument || selectedDocument.status !== "Ready") return;
   const [summaryState, clientRiskState, vendorRiskState] = await Promise.all([
@@ -344,13 +489,13 @@ async function renderDashboard() {
   if (renderId !== dashboardRenderSequence || activeDocumentId !== selectedDocument.document_id) return;
   const summaryLabel = document.querySelector("#dashboardSummaryState");
   const riskLabel = document.querySelector("#dashboardRiskState");
-  if (summaryLabel) summaryLabel.textContent = `Summary: ${readableState(summaryState.status)}`;
+  if (summaryLabel) setStateBadge(summaryLabel, summaryState.status, "Summary", "Summary ready");
   if (riskLabel) {
     const riskStates = [clientRiskState.status, vendorRiskState.status];
     const riskStatus = riskStates.includes("Ready") ? "Ready" :
       riskStates.includes("Processing") ? "Processing" :
         riskStates.includes("Error") ? "Error" : "NotStarted";
-    riskLabel.textContent = `Risk review: ${readableState(riskStatus)}`;
+    setStateBadge(riskLabel, riskStatus, "Risk review", "Risks reviewed");
   }
 }
 
@@ -446,6 +591,7 @@ function selectDocument(item) {
   issueFlags.replaceChildren();
   extractedValues.textContent = "No values extracted yet.";
   issueStatus.textContent = "Choose Client or Vendor, then review risks.";
+  clearAssistantSource();
   conversation.replaceChildren();
   addMessage(`“${item.filename}” is selected. Ask a question or choose a review tool.`, "assistant");
   uploadMessage.textContent = item.status === "Ready" ? "Ready for review." :
@@ -532,7 +678,8 @@ async function removeDocument(item) {
       documentName.textContent = "No document selected";
       documentStatus.textContent = "Select a document";
       activeDocumentContext.classList.add("hidden");
-      askButton.disabled = true;
+      clearAssistantSource();
+      updateAssistantAvailability();
       summarizeButton.disabled = true;
       analyzeIssuesButton.disabled = true;
     }
@@ -591,8 +738,6 @@ function activateCurrentView() {
     if (active) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });
-  document.querySelector("#pageTitle").textContent = route.title;
-  logoutButton.hidden = !route.dashboard;
   document.title = `${route.title} — LexAI`;
   document.body.classList.toggle("dashboard-route", Boolean(route.dashboard));
   syncDashboardRefreshTimer();
@@ -607,13 +752,32 @@ async function loadDashboardGreeting() {
     const identifier = result.identifier;
     const name = identifier.includes("@") ? identifier.split("@")[0] : identifier;
     dashboardGreeting.textContent = `Welcome back, ${name}`;
+    accountIdentifier.textContent = identifier;
+    accountAvatar.textContent = identifier.trim().charAt(0).toUpperCase() || "L";
   } catch {
     dashboardGreeting.textContent = "Welcome back";
   }
 }
 
+function setAccountMenuOpen(open) {
+  accountMenuButton.setAttribute("aria-expanded", String(open));
+  accountPopover.hidden = !open;
+  accountPopover.classList.toggle("hidden", !open);
+}
+
+accountMenuButton.addEventListener("click", () => {
+  setAccountMenuOpen(accountMenuButton.getAttribute("aria-expanded") !== "true");
+});
+document.addEventListener("click", event => {
+  if (!event.target.closest(".lx-account-menu")) setAccountMenuOpen(false);
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") setAccountMenuOpen(false);
+});
+
 async function initializePage() {
   perspectiveInput.value = readSetting("lexai.perspective") || "";
+  updateAssistantAvailability();
   if (!activateCurrentView()) return;
   await loadDashboardGreeting();
   await refreshDocuments();
@@ -704,59 +868,242 @@ async function restoreCurrentPageData() {
 }
 
 function renderComparison(state) {
+  currentComparisonState = state;
   comparisonResults.replaceChildren();
-  for (const result of state.results || []) {
-    const card = document.createElement("article");
-    card.className = `comparison-result comparison-${result.status}`;
-    const heading = document.createElement("div");
-    heading.className = "comparison-result-heading";
-    const title = document.createElement("strong");
-    title.textContent = result.title;
-    const badge = document.createElement("span");
-    badge.className = `change-badge change-${result.status}`;
-    badge.textContent = result.status;
-    heading.append(title, badge);
-    const summary = document.createElement("p");
-    summary.textContent = result.summary;
-    const favors = document.createElement("p");
-    favors.className = "comparison-favors";
-    favors.textContent = `Favors: ${result.who_favors || "unclear"}${result.reason ? ` — ${result.reason}` : ""}`;
-    card.append(heading, summary, favors);
-
-    for (const [side, ref] of [["A", result.document_a_clause], ["B", result.document_b_clause]]) {
-      const source = document.createElement("div");
-      source.className = "comparison-source";
-      const label = document.createElement("span");
-      const documentId = side === "A" ? state.document_a_id : state.document_b_id;
-      const selected = knownDocuments.find(item => item.document_id === documentId);
-      label.textContent = `${side}: ${selected ? selected.filename : `Document ${side}`}`;
-      source.append(label);
-      if (ref) {
-        const link = document.createElement("a");
-        link.className = "page-link";
-        link.href = ref.page_url;
-        link.textContent = `Open page ${ref.page_number}`;
-        link.addEventListener("click", event => {
-          event.preventDefault();
-          openPdfPage(ref.page_url, ref.page_number, card);
-        });
-        const excerpt = document.createElement("details");
-        const summaryLabel = document.createElement("summary");
-        summaryLabel.textContent = "Clause text";
-        const clauseText = document.createElement("p");
-        clauseText.textContent = ref.text;
-        excerpt.append(summaryLabel, clauseText);
-        source.append(link, excerpt);
-      } else {
-        const absent = document.createElement("span");
-        absent.className = "comparison-absent";
-        absent.textContent = "No matching clause";
-        source.append(absent);
-      }
-      card.append(source);
-    }
-    comparisonResults.append(card);
+  const results = state.results || [];
+  const counts = { all: results.length, changed: 0, added: 0, removed: 0, unchanged: 0 };
+  for (const result of results) {
+    const status = String(result.status || "changed").toLowerCase();
+    if (Object.hasOwn(counts, status)) counts[status] += 1;
   }
+
+  const summary = document.createElement("div");
+  summary.className = "lx-comparison-summary";
+  const count = document.createElement("strong");
+  count.className = "lx-compared-count";
+  count.textContent = `${results.length} ${results.length === 1 ? "clause" : "clauses"} compared`;
+  const filters = document.createElement("div");
+  filters.className = "lx-comparison-filters";
+  const filterLabels = [["all", "All"], ["changed", "Changed"], ["added", "Added"], ["removed", "Removed"], ["unchanged", "Unchanged"]];
+  for (const [key, label] of filterLabels) {
+    const button = document.createElement("button");
+    button.className = `lx-filter-pill lx-filter-${key}${activeComparisonFilter === key ? " is-active" : ""}`;
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(activeComparisonFilter === key));
+    const dot = document.createElement("span");
+    dot.className = "lx-filter-dot";
+    const text = document.createElement("span");
+    text.textContent = `${label} · ${counts[key]}`;
+    button.append(dot, text);
+    button.addEventListener("click", () => {
+      activeComparisonFilter = key;
+      renderComparison(currentComparisonState);
+    });
+    filters.append(button);
+  }
+  const legend = document.createElement("div");
+  legend.className = "lx-comparison-legend";
+  const removedLegend = document.createElement("span");
+  removedLegend.className = "lx-legend-removed";
+  removedLegend.textContent = "Removed";
+  const addedLegend = document.createElement("span");
+  addedLegend.className = "lx-legend-added";
+  addedLegend.textContent = "Added";
+  legend.append(removedLegend, addedLegend);
+  if (results.length) {
+    summary.append(count, filters, legend);
+    comparisonResults.append(summary);
+  }
+
+  const displayed = results.filter(result => activeComparisonFilter === "all" || String(result.status || "changed").toLowerCase() === activeComparisonFilter);
+  const regularResults = displayed.filter(result => !["removed", "unchanged"].includes(String(result.status || "changed").toLowerCase()));
+  for (const result of regularResults) comparisonResults.append(renderComparisonCard(result));
+
+  const removed = displayed.filter(result => String(result.status || "").toLowerCase() === "removed");
+  for (const result of removed) {
+    const details = document.createElement("details");
+    details.className = "lx-removed-details";
+    const header = document.createElement("summary");
+    const type = document.createElement("span");
+    type.className = "lx-clause-type-chip";
+    type.textContent = String(result.clause_type || "Clause").toUpperCase();
+    const status = comparisonStatusChip("removed");
+    const onlyIn = document.createElement("span");
+    onlyIn.className = "lx-only-in-label";
+    onlyIn.textContent = "Only in version A";
+    header.append(type, status, onlyIn);
+    details.append(header, renderComparisonCard(result));
+    comparisonResults.append(details);
+  }
+
+  const unchanged = displayed.filter(result => String(result.status || "").toLowerCase() === "unchanged");
+  if (unchanged.length) {
+    const details = document.createElement("details");
+    details.className = "lx-unchanged-details";
+    const summaryLine = document.createElement("summary");
+    const types = [...new Set(unchanged.map(result => result.clause_type || "Clause"))];
+    summaryLine.textContent = `Unchanged · ${unchanged.length} ${unchanged.length === 1 ? "clause" : "clauses"}: ${types.join(", ")}`;
+    const cards = document.createElement("div");
+    cards.className = "lx-collapsed-cards";
+    for (const result of unchanged) cards.append(renderComparisonCard(result));
+    details.append(summaryLine, cards);
+    comparisonResults.append(details);
+  }
+  if (!results.length) {
+    const empty = document.createElement("p");
+    empty.className = "lx-comparison-empty";
+    empty.textContent = "No clauses were available to compare.";
+    comparisonResults.append(empty);
+  }
+}
+
+function comparisonStatusChip(status) {
+  const chip = document.createElement("span");
+  const normalized = String(status || "changed").toLowerCase();
+  chip.className = `lx-change-chip lx-change-${normalized}`;
+  chip.textContent = normalized.charAt(0).toUpperCase() + normalized.slice(1);
+  return chip;
+}
+
+function makeWordDiff(textA, textB) {
+  const matchesA = [...textA.matchAll(/\S+/g)];
+  const matchesB = [...textB.matchAll(/\S+/g)];
+  if (matchesA.length > 4000 || matchesB.length > 4000) return null;
+  const tokensA = matchesA.map((match, index) => ({
+    word: match[0], before: textA.slice(index ? matchesA[index - 1].index + matchesA[index - 1][0].length : 0, match.index),
+  }));
+  const tokensB = matchesB.map((match, index) => ({
+    word: match[0], before: textB.slice(index ? matchesB[index - 1].index + matchesB[index - 1][0].length : 0, match.index),
+  }));
+  const cols = tokensB.length + 1;
+  const matrix = new Uint16Array((tokensA.length + 1) * cols);
+  for (let i = tokensA.length - 1; i >= 0; i -= 1) {
+    const row = i * cols;
+    const nextRow = (i + 1) * cols;
+    for (let j = tokensB.length - 1; j >= 0; j -= 1) {
+      matrix[row + j] = tokensA[i].word === tokensB[j].word
+        ? matrix[nextRow + j + 1] + 1
+        : Math.max(matrix[nextRow + j], matrix[row + j + 1]);
+    }
+  }
+  const operations = [];
+  let i = 0;
+  let j = 0;
+  while (i < tokensA.length && j < tokensB.length) {
+    if (tokensA[i].word === tokensB[j].word) {
+      operations.push({ type: "equal", tokenA: tokensA[i], tokenB: tokensB[j] });
+      i += 1; j += 1;
+    } else if (matrix[(i + 1) * cols + j] >= matrix[i * cols + j + 1]) {
+      operations.push({ type: "removed", token: tokensA[i++] });
+    } else {
+      operations.push({ type: "added", token: tokensB[j++] });
+    }
+  }
+  while (i < tokensA.length) operations.push({ type: "removed", token: tokensA[i++] });
+  while (j < tokensB.length) operations.push({ type: "added", token: tokensB[j++] });
+  return {
+    operations,
+    tailA: textA.slice(matchesA.length ? matchesA.at(-1).index + matchesA.at(-1)[0].length : 0),
+    tailB: textB.slice(matchesB.length ? matchesB.at(-1).index + matchesB.at(-1)[0].length : 0),
+  };
+}
+
+function appendDiffText(target, diff, side) {
+  for (const operation of diff.operations) {
+    if (operation.type !== "equal" && operation.type !== side) continue;
+    const token = operation.type === "equal" ? (side === "removed" ? operation.tokenA : operation.tokenB) : operation.token;
+    target.append(document.createTextNode(token.before));
+    if (operation.type === "equal") target.append(document.createTextNode(token.word));
+    else {
+      const mark = document.createElement("span");
+      mark.className = operation.type === "removed" ? "lx-diff-removed" : "lx-diff-added";
+      mark.textContent = token.word;
+      target.append(mark);
+    }
+  }
+  target.append(document.createTextNode(side === "removed" ? diff.tailA : diff.tailB));
+}
+
+function renderComparisonCard(result) {
+  const status = String(result.status || "changed").toLowerCase();
+  const card = document.createElement("article");
+  card.className = `comparison-result lx-comparison-card lx-result-${status}`;
+  const header = document.createElement("div");
+  header.className = "lx-result-header";
+  const tags = document.createElement("div");
+  tags.className = "lx-result-tags";
+  const type = document.createElement("span");
+  type.className = "lx-clause-type-chip";
+  type.textContent = String(result.clause_type || "Clause").toUpperCase();
+  tags.append(type, comparisonStatusChip(status));
+  const favors = document.createElement("span");
+  const favor = String(result.who_favors || "unclear").toLowerCase();
+  favors.className = `lx-favors-chip lx-favors-${favor}`;
+  favors.textContent = favor === "client" ? "Favors Client" : favor === "vendor" ? "Favors Vendor" : favor === "neither" ? "Neutral" : "Unclear";
+  const summary = document.createElement("p");
+  summary.className = "lx-result-summary";
+  summary.textContent = result.summary || "No comparison summary was provided.";
+  header.append(tags, summary, favors);
+  card.append(header);
+  if (result.reason) {
+    const reason = document.createElement("p");
+    reason.className = "lx-result-reason";
+    reason.textContent = result.reason;
+    card.append(reason);
+  }
+
+  const versions = document.createElement("div");
+  versions.className = "lx-version-grid";
+  const refA = result.document_a_clause;
+  const refB = result.document_b_clause;
+  const diff = status === "changed" && refA && refB ? makeWordDiff(refA.text || "", refB.text || "") : null;
+  for (const [side, ref] of [["A", refA], ["B", refB]]) {
+    const source = document.createElement("section");
+    source.className = `lx-version-column lx-version-${side.toLowerCase()}`;
+    const label = document.createElement("div");
+    label.className = "lx-version-label";
+    const sideName = document.createElement("span");
+    sideName.textContent = `VERSION ${side} · `;
+    label.append(sideName);
+    if (ref) {
+      const pageLink = document.createElement("a");
+      pageLink.href = ref.page_url;
+      pageLink.textContent = `PAGE ${ref.page_number}`;
+      pageLink.addEventListener("click", event => {
+        event.preventDefault();
+        openPdfPage(ref.page_url, ref.page_number, source);
+      });
+      label.append(pageLink);
+    } else {
+      const noPage = document.createElement("span");
+      noPage.textContent = "PAGE —";
+      label.append(noPage);
+    }
+    const body = document.createElement("p");
+    body.className = "lx-clause-text";
+    if (!ref) {
+      body.classList.add("lx-clause-absent");
+      body.textContent = `This clause is not in version ${side}.`;
+    } else if (status === "added" && side === "B") {
+      const added = document.createElement("span");
+      added.className = "lx-diff-added";
+      added.textContent = ref.text || "";
+      body.append(added);
+    } else if (status === "removed" && side === "A") {
+      const removed = document.createElement("span");
+      removed.className = "lx-diff-removed";
+      removed.textContent = ref.text || "";
+      body.append(removed);
+    } else if (status === "changed" && diff) {
+      appendDiffText(body, diff, side === "A" ? "removed" : "added");
+    } else {
+      body.textContent = ref.text || "";
+    }
+    source.append(label, body);
+    versions.append(source);
+  }
+  card.append(versions);
+  return card;
 }
 
 async function pollComparison(comparisonId) {
@@ -777,6 +1124,7 @@ async function pollComparison(comparisonId) {
 
 compareButton.addEventListener("click", async () => {
   if (compareButton.disabled) return;
+  activeComparisonFilter = "all";
   comparisonResults.replaceChildren();
   comparisonStatus.textContent = "Starting comparison…";
   compareButton.disabled = true;
@@ -977,20 +1325,169 @@ summarizeButton.addEventListener("click", async () => {
   }
 });
 
-function addMessage(text, role) {
+function assistantAvatar() {
+  const avatar = document.createElement("span");
+  avatar.className = "lx-assistant-avatar";
+  avatar.append(makeIcon("M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"));
+  return avatar;
+}
+
+function addMessage(text, role, citations = []) {
   if (conversation.querySelector(".welcome-card")) conversation.replaceChildren();
   const row = document.createElement("div");
-  row.className = `message-row ${role}`;
-  const label = document.createElement("span");
-  label.className = "message-label";
-  label.textContent = role === "user" ? "YOU" : "ASSISTANT";
+  row.className = `message-row lx-message-row ${role}`;
   const bubble = document.createElement("div");
-  bubble.className = "bubble";
+  bubble.className = "bubble lx-bubble";
   bubble.textContent = text;
-  row.append(label, bubble);
+  if (role === "assistant") row.append(assistantAvatar());
+  row.append(bubble);
+  if (role === "assistant" && citations.length) row.append(buildAnswerSources(text, citations));
   conversation.append(row);
   conversation.scrollTop = conversation.scrollHeight;
   return row;
+}
+
+function setCitationButtonsSelected(container, index) {
+  if (!container) return;
+  container.querySelectorAll("button[data-citation-index]").forEach(button => {
+    const selected = Number(button.dataset.citationIndex) === index;
+    button.classList.toggle("is-selected", selected);
+    button.setAttribute("aria-pressed", String(selected));
+  });
+}
+
+function buildAnswerSources(answer, citations) {
+  const sourceRow = document.createElement("div");
+  sourceRow.className = "lx-answer-sources";
+  const title = document.createElement("span");
+  title.className = "lx-sources-label";
+  title.textContent = "Sources";
+  const chips = document.createElement("div");
+  chips.className = "lx-answer-citation-list";
+  citations.forEach((citation, index) => {
+    const chip = document.createElement("button");
+    chip.className = "lx-citation-chip";
+    chip.type = "button";
+    chip.dataset.citationIndex = String(index);
+    chip.textContent = `${index + 1} · Page ${citation.page_number}`;
+    chip.addEventListener("click", () => selectCitation(citation, index));
+    chips.append(chip);
+  });
+  const copy = document.createElement("button");
+  copy.className = "lx-copy-answer";
+  copy.type = "button";
+  copy.setAttribute("aria-label", "Copy answer");
+  copy.title = "Copy answer";
+  copy.append(makeIcon("M8 8h11a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1"));
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(answer);
+      copy.replaceChildren(makeIcon("m5 12 4 4L19 6"));
+      copy.setAttribute("aria-label", "Answer copied");
+      copy.title = "Copied";
+      window.setTimeout(() => {
+        copy.replaceChildren(makeIcon("M8 8h11a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1"));
+        copy.setAttribute("aria-label", "Copy answer");
+        copy.title = "Copy answer";
+      }, 1500);
+    } catch {
+      copy.setAttribute("aria-label", "Could not copy answer");
+    }
+  });
+  sourceRow.append(title, chips, copy);
+  return sourceRow;
+}
+
+function clearAssistantSource() {
+  currentCitations = [];
+  currentCitationIndex = -1;
+  sourceCitationChips.replaceChildren();
+  sourceSnippet.hidden = true;
+  sourceSnippet.textContent = "";
+  sourceFrame.hidden = true;
+  sourceFrame.removeAttribute("src");
+  sourceFrameWrap.hidden = true;
+  sourceEmptyState.hidden = false;
+  sourceEmptyState.textContent = "Ask a question to see its source here.";
+  previousCitationButton.disabled = true;
+  nextCitationButton.disabled = true;
+  openCitationTabButton.disabled = true;
+  if (sourceBlobUrl) URL.revokeObjectURL(sourceBlobUrl);
+  sourceBlobUrl = null;
+}
+
+async function selectCitation(citation, index) {
+  if (window.matchMedia("(max-width: 1100px)").matches) {
+    await openPdfPage(citation.page_url, citation.page_number, sourceCitationChips);
+    return;
+  }
+  currentCitationIndex = index;
+  setCitationButtonsSelected(sourceCitationChips, index);
+  const answerLists = conversation.querySelectorAll(".lx-answer-citation-list");
+  if (answerLists.length) setCitationButtonsSelected(answerLists[answerLists.length - 1], index);
+  try {
+    const response = await apiFetch(citation.page_url);
+    if (!response.ok) throw new Error("Could not load the cited page.");
+    const nextBlobUrl = URL.createObjectURL(await response.blob());
+    if (sourceBlobUrl) URL.revokeObjectURL(sourceBlobUrl);
+    sourceBlobUrl = nextBlobUrl;
+    sourceFrame.src = `${sourceBlobUrl}#page=${citation.page_number}`;
+    sourceFrameWrap.hidden = false;
+    sourceFrame.hidden = false;
+    sourceEmptyState.hidden = true;
+    sourceSnippet.textContent = `Cited passage: “${citation.snippet || ""}”`;
+    sourceSnippet.hidden = false;
+    previousCitationButton.disabled = index <= 0;
+    nextCitationButton.disabled = index >= currentCitations.length - 1;
+    openCitationTabButton.disabled = false;
+  } catch (error) {
+    sourceEmptyState.textContent = error.message;
+    sourceEmptyState.hidden = false;
+    sourceFrameWrap.hidden = true;
+    sourceFrame.hidden = true;
+  }
+}
+
+function showSearchingMessage() {
+  if (conversation.querySelector(".welcome-card")) conversation.replaceChildren();
+  const row = document.createElement("div");
+  row.className = "message-row lx-message-row assistant";
+  row.append(assistantAvatar());
+  const bubble = document.createElement("div");
+  bubble.className = "bubble lx-bubble lx-searching-bubble";
+  const dots = document.createElement("span");
+  dots.className = "lx-searching-dots";
+  dots.setAttribute("aria-hidden", "true");
+  dots.textContent = "•••";
+  const label = document.createElement("span");
+  label.textContent = "Searching the contract";
+  bubble.append(dots, label);
+  row.append(bubble);
+  conversation.append(row);
+  conversation.scrollTop = conversation.scrollHeight;
+  return { row, bubble };
+}
+
+function renderLatestCitationChips(citations) {
+  sourceCitationChips.replaceChildren();
+  citations.forEach((citation, index) => {
+    const chip = document.createElement("button");
+    chip.className = "lx-citation-chip";
+    chip.type = "button";
+    chip.dataset.citationIndex = String(index);
+    chip.textContent = `${index + 1} · Page ${citation.page_number}`;
+    chip.addEventListener("click", () => selectCitation(citation, index));
+    sourceCitationChips.append(chip);
+  });
+  previousCitationButton.disabled = true;
+  nextCitationButton.disabled = citations.length < 2;
+  openCitationTabButton.disabled = citations.length === 0;
+  if (!citations.length) {
+    sourceEmptyState.textContent = "This answer has no page citations.";
+    return;
+  }
+  sourceEmptyState.textContent = "Select a citation to view its page.";
+  if (!window.matchMedia("(max-width: 1100px)").matches) selectCitation(citations[0], 0);
 }
 
 async function updateStatus() {
@@ -1064,6 +1561,7 @@ uploadForm.addEventListener("submit", async event => {
     issueFlags.replaceChildren();
     issueStatus.textContent = "Choose Client or Vendor after the PDF is ready.";
     extractedValues.textContent = "No values extracted yet.";
+    clearAssistantSource();
     documentName.textContent = file.name;
     activeDocumentContext.classList.remove("hidden");
     setStatus(result.status);
@@ -1086,6 +1584,8 @@ questionForm.addEventListener("submit", async event => {
   if (!question || !activeDocumentId || !ready) return;
   addMessage(question, "user");
   questionInput.value = "";
+  const pending = showSearchingMessage();
+  updateAssistantAvailability();
   askButton.disabled = true;
 
   try {
@@ -1096,31 +1596,48 @@ questionForm.addEventListener("submit", async event => {
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.detail || "Could not get an answer");
-    addMessage(result.answer || "not found", "assistant");
-    for (const citation of result.citations || []) {
-      const card = document.createElement("div");
-      card.className = "citation";
-      const head = document.createElement("div");
-      head.className = "citation-head";
-      const link = document.createElement("a");
-      link.className = "page-link";
-      link.href = citation.page_url;
-      link.textContent = `Open page ${citation.page_number}`;
-      link.addEventListener("click", async clickEvent => {
-        clickEvent.preventDefault();
-        openPdfPage(citation.page_url, citation.page_number, card);
-      });
-      head.append(link);
-      const snippet = document.createElement("div");
-      snippet.textContent = citation.snippet;
-      card.append(head, snippet);
-      conversation.append(card);
-    }
+    const answer = result.answer || "not found";
+    clearAssistantSource();
+    currentCitations = result.citations || [];
+    currentCitationIndex = -1;
+    pending.bubble.classList.remove("lx-searching-bubble");
+    pending.bubble.textContent = answer;
+    if (currentCitations.length) pending.row.append(buildAnswerSources(answer, currentCitations));
+    renderLatestCitationChips(currentCitations);
     conversation.scrollTop = conversation.scrollHeight;
   } catch (error) {
-    addMessage(error.message, "assistant");
+    pending.bubble.classList.remove("lx-searching-bubble");
+    pending.bubble.textContent = error.message;
+    clearAssistantSource();
   } finally {
     askButton.disabled = !ready;
+  }
+});
+
+document.querySelectorAll(".lx-prompt-chip").forEach(button => {
+  button.addEventListener("click", () => {
+    questionInput.value = button.textContent;
+    questionInput.focus();
+    questionInput.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+});
+
+questionInput.addEventListener("keydown", event => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !event.nativeEvent?.isComposing) {
+    event.preventDefault();
+    questionForm.requestSubmit();
+  }
+});
+
+previousCitationButton.addEventListener("click", () => {
+  if (currentCitationIndex > 0) selectCitation(currentCitations[currentCitationIndex - 1], currentCitationIndex - 1);
+});
+nextCitationButton.addEventListener("click", () => {
+  if (currentCitationIndex < currentCitations.length - 1) selectCitation(currentCitations[currentCitationIndex + 1], currentCitationIndex + 1);
+});
+openCitationTabButton.addEventListener("click", () => {
+  if (currentCitations[currentCitationIndex]) {
+    openPdfPage(currentCitations[currentCitationIndex].page_url, currentCitations[currentCitationIndex].page_number, sourceCitationChips);
   }
 });
 

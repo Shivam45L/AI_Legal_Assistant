@@ -4,66 +4,74 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LexAI — Legal document workspace</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
-  <div class="app-shell">
-    <aside class="sidebar">
-      <a class="brand" href="/" aria-label="LexAI dashboard"><span class="brand-mark">L</span><span class="brand-copy"><strong>LexAI</strong><small>Legal document workspace</small></span></a>
+  <div class="app-shell lx-shell">
+    <aside class="sidebar lx-sidebar">
+      <a class="brand" href="/" aria-label="LexAI dashboard"><span class="brand-mark lx-brand-mark">L</span><span class="brand-copy"><strong>LexAI</strong><small>Legal document workspace</small></span></a>
       <p class="nav-label">WORKSPACE</p>
       <nav class="side-nav" aria-label="Main navigation">
-        <a class="nav-link" data-route="/" href="/"><span class="nav-symbol">⌂</span><span>Dashboard</span></a>
-        <a class="nav-link" data-route="/my-documents" href="/my-documents"><span class="nav-symbol">▤</span><span>My documents</span></a>
-        <a class="nav-link" data-route="/document-analysis" href="/document-analysis"><span class="nav-symbol">◎</span><span>AI document analysis</span></a>
-        <a class="nav-link" data-route="/legal-assistant" href="/legal-assistant"><span class="nav-symbol">⌕</span><span>Legal assistant</span></a>
-        <a class="nav-link" data-route="/risk-assessment" href="/risk-assessment"><span class="nav-symbol">◇</span><span>Risk assessment</span></a>
-        <a class="nav-link" data-route="/document-comparison" href="/document-comparison"><span class="nav-symbol">⇄</span><span>Compare documents</span></a>
+        <a class="nav-link" data-route="/" href="/"><span class="nav-symbol lx-nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></span><span>Dashboard</span></a>
+        <a class="nav-link" data-route="/my-documents" href="/my-documents"><span class="nav-symbol lx-nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg></span><span>My documents</span></a>
+        <a class="nav-link" data-route="/document-analysis" href="/document-analysis"><span class="nav-symbol lx-nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg></span><span>AI document analysis</span></a>
+        <a class="nav-link" data-route="/legal-assistant" href="/legal-assistant"><span class="nav-symbol lx-nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></span><span>Legal assistant</span></a>
+        <a class="nav-link" data-route="/risk-assessment" href="/risk-assessment"><span class="nav-symbol lx-nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.4 8.2-8 9-4.6-.8-8-4-8-9V6zM12 8v5M12 16.5v.01"/></svg></span><span>Risk assessment</span></a>
+        <a class="nav-link" data-route="/document-comparison" href="/document-comparison"><span class="nav-symbol lx-nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h14m-4-4 4 4-4 4M20 16H6m4-4-4 4 4 4"/></svg></span><span>Compare documents</span></a>
       </nav>
-      <div class="sidebar-note"><span class="note-mark">i</span><p>Choose a document to enable its review tools. Source pages stay one click away.</p></div>
+      <div class="lx-sidebar-note"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><p>AI-assisted analysis, not legal advice. Document text is sent to Groq to generate answers.</p></div>
     </aside>
 
-    <main class="main-content">
-      <header class="topbar">
-        <div><p class="eyebrow">LEGAL DOCUMENT INTELLIGENCE</p><h1 id="pageTitle">Dashboard</h1></div>
-        <div class="topbar-right"><span id="activeDocumentContext" class="active-document-context hidden"><span id="statusDot" class="status-dot"></span><strong id="documentName">No document selected</strong><span id="documentStatus">Select a document</span></span><button id="logoutButton" class="button button-quiet logout-button" type="button" hidden>Log out</button></div>
+    <main class="main-content lx-main">
+      <header class="topbar lx-topbar">
+        <div class="topbar-right lx-topbar-right">
+          <a id="activeDocumentContext" class="active-document-context hidden lx-active-document" href="/my-documents" aria-label="Change active document"><span id="statusDot" class="status-dot"></span><strong id="documentName">No document selected</strong><span id="documentStatus">Select a document</span><svg class="lx-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></a>
+          <div class="lx-account-menu">
+            <button id="accountMenuButton" class="lx-account-trigger" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="accountPopover"><span id="accountAvatar" class="lx-avatar">L</span><svg class="lx-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+            <div id="accountPopover" class="lx-account-popover hidden" hidden>
+              <span id="accountIdentifier" class="lx-account-identifier"></span>
+              <button id="logoutButton" class="button button-quiet lx-account-logout" type="button">Log out</button>
+            </div>
+          </div>
+        </div>
       </header>
-      <section id="dashboardPage" class="page-view active">
-        <div class="dashboard-greeting">
-          <div><p class="eyebrow">YOUR WORKSPACE</p><h2 id="dashboardGreeting">Welcome back</h2><p>Your recent contract work and processing status.</p></div>
-          <a class="button button-primary dashboard-upload-link" href="/my-documents">Upload PDF <span aria-hidden="true">↑</span></a>
+      <section id="dashboardPage" class="page-view lx-page-view active">
+        <div class="dashboard-greeting lx-hero">
+          <div class="lx-hero-copy"><p class="eyebrow">YOUR WORKSPACE</p><h1 id="dashboardGreeting">Welcome back</h1><p id="dashboardHeroSummary"></p></div>
+          <div class="lx-hero-upload"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg><strong>Add a contract</strong><span>PDF files only</span><a class="lx-hero-upload-button" href="/my-documents">Upload PDF</a></div>
         </div>
         <div class="dashboard-stats" aria-label="Document counts">
-          <article class="dashboard-stat"><span class="dashboard-stat-label">Documents</span><strong id="totalDocuments">0</strong></article>
-          <article class="dashboard-stat"><span class="dashboard-stat-label">Ready</span><strong id="readyDocuments">0</strong></article>
-          <article class="dashboard-stat"><span class="dashboard-stat-label">Processing</span><strong id="processingDocuments">0</strong></article>
-          <article class="dashboard-stat"><span class="dashboard-stat-label">Needs attention</span><strong id="attentionDocuments">0</strong></article>
+          <article class="dashboard-stat lx-stat-card lx-stat-documents"><span class="lx-stat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6"/></svg></span><span class="dashboard-stat-label">Documents</span><strong id="totalDocuments">0</strong></article>
+          <article class="dashboard-stat lx-stat-card lx-stat-ready"><span class="lx-stat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></span><span class="dashboard-stat-label">Ready</span><strong id="readyDocuments">0</strong></article>
+          <article class="dashboard-stat lx-stat-card lx-stat-processing"><span class="lx-stat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><span class="dashboard-stat-label">Processing</span><strong id="processingDocuments">0</strong></article>
+          <article class="dashboard-stat lx-stat-card lx-stat-attention"><span class="lx-stat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.8 20h18.4L12 3zM12 9v5M12 17h.01"/></svg></span><span class="dashboard-stat-label">Needs attention</span><strong id="attentionDocuments">0</strong></article>
         </div>
-        <div class="dashboard-grid">
-          <div class="dashboard-main-column">
-            <section id="dashboardGetStarted" class="panel dashboard-panel hidden" aria-labelledby="getStartedTitle">
+        <section id="dashboardGetStarted" class="panel dashboard-panel lx-get-started hidden" aria-labelledby="getStartedTitle">
               <div class="dashboard-panel-heading"><div><p class="eyebrow">GET STARTED</p><h3 id="getStartedTitle">Your first review</h3></div></div>
               <ol class="getting-started-list">
                 <li><span>1</span><a href="/my-documents"><strong>Upload a PDF</strong><small>Add a contract to your workspace</small></a></li>
                 <li><span>2</span><a href="/legal-assistant"><strong>Ask a question</strong><small>Find an answer with citations</small></a></li>
                 <li><span>3</span><a href="/risk-assessment"><strong>Review risks</strong><small>See issues from your perspective</small></a></li>
               </ol>
-            </section>
-            <section id="continuePanel" class="panel dashboard-panel hidden" aria-labelledby="continueTitle"></section>
-            <section id="recentPanel" class="panel dashboard-panel hidden" aria-labelledby="recentTitle">
-              <div class="dashboard-panel-heading"><div><p class="eyebrow">YOUR LIBRARY</p><h3 id="recentTitle">Recent documents</h3></div><a class="dashboard-view-all" href="/my-documents">View all</a></div>
-              <div id="recentDocuments" class="dashboard-document-list"></div>
-            </section>
-          </div>
-          <aside id="attentionPanel" class="panel dashboard-panel hidden" aria-labelledby="attentionTitle">
+        </section>
+        <div id="dashboardWorkRow" class="dashboard-grid lx-work-row">
+          <section id="continuePanel" class="panel dashboard-panel lx-continue-card hidden" aria-labelledby="continueTitle"></section>
+          <aside id="attentionPanel" class="panel dashboard-panel lx-attention-panel hidden" aria-labelledby="attentionTitle">
             <div class="dashboard-panel-heading"><div><p class="eyebrow">PROCESSING STATUS</p><h3 id="attentionTitle">Needs attention</h3></div></div>
             <div id="attentionList" class="dashboard-attention-list"></div>
           </aside>
         </div>
-        <p class="dashboard-disclaimer">LexAI gives AI-assisted analysis, not legal advice. Document text is sent to Groq to generate answers.</p>
+        <section id="recentPanel" class="panel dashboard-panel lx-recent-panel hidden" aria-labelledby="recentTitle">
+          <div class="dashboard-panel-heading"><div><p class="eyebrow">YOUR LIBRARY</p><h3 id="recentTitle">Recent documents</h3></div><a class="dashboard-view-all" href="/my-documents">View all</a></div>
+          <div class="lx-table-wrap"><table class="lx-table"><thead><tr><th scope="col">DOCUMENT</th><th scope="col">STATUS</th><th scope="col">UPLOADED</th><th scope="col">ACTION</th></tr></thead><tbody id="recentDocuments"></tbody></table></div>
+        </section>
       </section>
 
-      <section id="documentsPage" class="page-view">
-        <div class="page-intro"><p class="eyebrow">LIBRARY</p><h2>My documents</h2><p>Upload a PDF or select a ready document to use in the review tools.</p></div>
+      <section id="documentsPage" class="page-view lx-page-view">
+        <div class="page-intro lx-page-intro"><p class="eyebrow">LIBRARY</p><h1>My documents</h1><p>Upload a PDF or select a ready document to use in the review tools.</p></div>
         <div class="documents-layout">
           <article class="panel document-list-panel">
             <div class="panel-heading"><div><h2>Document library</h2><p class="panel-subtitle">Documents in this workspace</p></div><button id="refreshDocumentsButton" class="button button-quiet" type="button" aria-label="Refresh document list">Refresh <span aria-hidden="true">↻</span></button></div>
@@ -79,8 +87,8 @@
         </div>
       </section>
 
-      <section id="analysisPage" class="page-view">
-        <div class="page-intro"><p class="eyebrow">DOCUMENT ANALYSIS</p><h2>Clause summary</h2><p>Create a cited overview from all clauses stored for the selected document.</p></div>
+      <section id="analysisPage" class="page-view lx-page-view">
+        <div class="page-intro lx-page-intro"><p class="eyebrow">DOCUMENT ANALYSIS</p><h1>Clause summary</h1><p>Create a cited overview from all clauses stored for the selected document.</p></div>
         <article id="summary" class="panel feature-panel">
           <div class="feature-heading"><span class="feature-icon icon-lilac">≡</span><div><p class="eyebrow">MAP · REDUCE</p><h3>Summarize all clauses</h3></div></div>
           <p class="feature-description">The summary is built from the original clauses and keeps a reference to each source page.</p>
@@ -90,17 +98,33 @@
         </article>
       </section>
 
-      <section id="assistantPage" class="page-view">
-        <div class="page-intro"><p class="eyebrow">ASK YOUR CONTRACT</p><h2>Legal assistant</h2><p>Ask a question about the selected document. Answers include source citations.</p></div>
-        <article class="panel assistant-panel">
-          <div id="conversation" class="conversation"><div class="welcome-card"><span class="welcome-mark">✳</span><h3>Start with a question.</h3><p>Ask about a payment term, termination right, or another point in the selected PDF.</p></div></div>
-          <form id="questionForm" class="question-form"><textarea id="question" rows="1" placeholder="Ask a question about this document…" aria-label="Your question" required></textarea><button id="askButton" class="send-button" type="submit" aria-label="Send question" disabled>↑</button></form>
-          <p class="footnote">Answers are grounded in the selected document and checked against retrieved citations.</p>
-        </article>
+      <section id="assistantPage" class="page-view lx-page-view">
+        <div class="page-intro lx-page-intro"><p class="eyebrow">ASK YOUR CONTRACT</p><h1>Legal assistant</h1><p>Every answer cites the exact page, so you can check each claim in the source.</p></div>
+        <div class="lx-assistant-layout">
+          <article class="panel assistant-panel lx-chat-card">
+            <div class="lx-chat-heading"><span class="lx-chat-heading-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg></span><div><h2>Ask about this document</h2><p>Answers are grounded in your selected PDF.</p></div></div>
+            <div id="conversation" class="conversation lx-conversation"><div class="welcome-card lx-welcome-card"><span class="welcome-mark lx-welcome-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg></span><h3>Start with a question</h3><p>Ask about a payment term, termination right, or another point in the selected PDF.</p></div></div>
+            <div class="lx-prompt-row" aria-label="Suggested questions">
+              <button class="lx-prompt-chip" type="button">Termination rights</button>
+              <button class="lx-prompt-chip" type="button">Is there a liability cap?</button>
+              <button class="lx-prompt-chip" type="button">Who owns the work product?</button>
+            </div>
+            <p id="assistantUnavailable" class="lx-assistant-unavailable" hidden>Select a ready document to ask questions. <a href="/my-documents">Choose a document</a></p>
+            <form id="questionForm" class="question-form lx-composer"><textarea id="question" rows="1" placeholder="Ask a question about this document…" aria-label="Your question" required></textarea><button id="askButton" class="send-button lx-send-button" type="submit" aria-label="Send question" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></form>
+            <p class="footnote lx-composer-help">Enter to send · Shift+Enter for a new line</p>
+          </article>
+          <aside class="panel lx-source-card" aria-label="Citation source viewer">
+            <div class="lx-source-header"><div><p class="eyebrow">DOCUMENT SOURCE</p><h2>Source</h2></div><div class="lx-source-tools"><button id="previousCitation" class="lx-icon-button" type="button" aria-label="Previous citation" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><button id="nextCitation" class="lx-icon-button" type="button" aria-label="Next citation" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button><button id="openCitationTab" class="lx-icon-button" type="button" aria-label="Open source in new tab" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6m-11 5L20 4M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/></svg></button></div></div>
+            <div id="sourceCitationChips" class="lx-source-citations" aria-label="Answer citations"></div>
+            <div id="sourceEmptyState" class="lx-source-empty">Ask a question to see its source here.</div>
+            <div id="sourceFrameWrap" class="lx-source-frame-wrap" hidden><iframe id="sourceFrame" title="Cited PDF page" hidden></iframe></div>
+            <p id="sourceSnippet" class="lx-source-snippet" hidden></p>
+          </aside>
+        </div>
       </section>
 
-      <section id="riskPage" class="page-view">
-        <div class="page-intro"><p class="eyebrow">PERSPECTIVE MATTERS</p><h2>Risk assessment</h2><p>Review issue flags against your position in the agreement.</p></div>
+      <section id="riskPage" class="page-view lx-page-view">
+        <div class="page-intro lx-page-intro"><p class="eyebrow">PERSPECTIVE MATTERS</p><h1>Risk assessment</h1><p>Review issue flags against your position in the agreement.</p></div>
         <article id="risk" class="panel feature-panel">
           <div class="feature-heading"><span class="feature-icon icon-amber">◇</span><div><p class="eyebrow">ISSUE FLAGGING</p><h3>Review contract risks</h3></div></div>
           <p class="feature-description">Select whether you are the Client or Vendor before running the checks.</p>
@@ -111,12 +135,12 @@
         </article>
       </section>
 
-      <section id="comparisonPage" class="page-view">
-        <div class="page-intro"><p class="eyebrow">VERSION REVIEW</p><h2>Compare documents</h2><p>Match clauses by type and review changes between two ready PDFs.</p></div>
-        <article class="panel comparison-panel">
-          <div class="comparison-controls"><label class="comparison-select-label">Document A<select id="compareDocumentA" class="text-input"><option value="">Choose a ready document</option></select></label><label class="comparison-select-label">Document B<select id="compareDocumentB" class="text-input"><option value="">Choose a ready document</option></select></label><button id="compareButton" class="button button-primary" type="button" disabled>Compare versions <span aria-hidden="true">→</span></button></div>
+      <section id="comparisonPage" class="page-view lx-page-view">
+        <div class="page-intro lx-page-intro"><p class="eyebrow">VERSION REVIEW</p><h1>Compare versions</h1><p>Clauses are matched by type. Each pair gets a short summary of what changed and who it favors.</p></div>
+        <article class="panel comparison-panel lx-comparison-panel">
+          <div class="comparison-controls lx-comparison-controls"><label class="comparison-select-label lx-comparison-select">Document A<select id="compareDocumentA" class="text-input"><option value="">Choose a ready document</option></select></label><button id="swapComparisonButton" class="lx-swap-button" type="button" aria-label="Swap documents A and B" title="Swap documents A and B"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h14m-4-4 4 4-4 4M20 16H6m4-4-4 4 4 4"/></svg></button><label class="comparison-select-label lx-comparison-select">Document B<select id="compareDocumentB" class="text-input"><option value="">Choose a ready document</option></select></label><button id="compareButton" class="button button-primary lx-compare-button" type="button" disabled>Compare versions <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button></div>
           <p id="comparisonStatus" class="summary-status">Upload two documents, then select them here.</p>
-          <div id="comparisonResults" class="comparison-results"></div>
+          <div id="comparisonResults" class="comparison-results lx-comparison-results"></div>
         </article>
       </section>
       <footer class="page-footer">LexAI · Contract review workspace</footer>
