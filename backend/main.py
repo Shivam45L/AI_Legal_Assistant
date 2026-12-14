@@ -6,22 +6,27 @@ from pathlib import Path
 from typing import Annotated
 import uuid
 
-from fastapi import BackgroundTasks, Body, Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import Body, Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from . import auth, rag_pipeline
+from . import auth, cache_service, rag_pipeline, redis_client, tasks as celery_tasks
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    rag_pipeline.initialize()
-    yield
+    try:
+        # The API does not embed during requests; load the model in Celery workers instead.
+        rag_pipeline.initialize(load_embedding_model=False)
+        yield
+    finally:
+        await redis_client.close_redis_client()
 
 
 app = FastAPI(title="Legal PDF RAG pipeline", lifespan=lifespan)
@@ -170,7 +175,7 @@ def favicon():
     icon = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
         '<rect width="64" height="64" rx="14" fill="#173c35"/>'
-        '<path d="M22 14h9v28h17v8H22z" fill="#fff"/>'
+        '<path d="M23 14h11v27c0 11-6 17-17 17-7 0-12-3-16-8l7-7c2 3 5 5 9 5 4 0 6-2 6-7V14z" fill="#fff"/>'
         '</svg>'
     )
     return Response(content=icon, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
@@ -178,7 +183,6 @@ def favicon():
 
 @app.post("/documents", status_code=202)
 async def upload_pdf(
-    background_tasks: BackgroundTasks,
     file: Annotated[UploadFile, File()],
     user_id: Annotated[str, Depends(current_user_id)],
     allow_duplicate: bool = False,
@@ -193,61 +197,92 @@ async def upload_pdf(
     except Exception as exc:
         raise HTTPException(400, "Invalid PDF") from exc
 
-    fingerprint = rag_pipeline.fingerprint_pdf(content)
+    fingerprint = await run_in_threadpool(rag_pipeline.fingerprint_pdf, content)
     if not allow_duplicate:
-        existing = rag_pipeline.find_existing_pdf(user_id, fingerprint)
+        existing = await run_in_threadpool(rag_pipeline.find_existing_pdf, user_id, fingerprint)
         if existing:
             return JSONResponse(status_code=409, content={
                 "detail": "This PDF is already in your documents.",
                 "existing_document": existing,
             })
 
-    document_id = rag_pipeline.save_uploaded_pdf(file.filename, user_id, content)
-    background_tasks.add_task(rag_pipeline.ingest_document, document_id)
-    return {"document_id": str(document_id), "status": "Processing"}
+    document_id = await run_in_threadpool(rag_pipeline.save_uploaded_pdf, file.filename, user_id, content)
+    try:
+        task_id = await run_in_threadpool(celery_tasks.enqueue_task,
+            celery_tasks.process_document_task,
+            [str(document_id), user_id],
+            user_id=user_id,
+            document_id=str(document_id),
+            task_type="pdf_ingestion",
+        )
+    except celery_tasks.TaskQueueUnavailable as exc:
+        await run_in_threadpool(
+            celery_tasks.mark_document_error,
+            str(document_id), user_id,
+            "Background processing could not be queued. Check Redis and the Celery worker.",
+        )
+        raise HTTPException(503, "Background processing is unavailable; the saved document is marked Error.") from exc
+    return {"document_id": str(document_id), "status": "Processing", "task_id": task_id}
 
 
 @app.post("/documents/{document_id}/retry", status_code=202)
-def retry_document_processing(
+async def retry_document_processing(
     document_id: uuid.UUID,
-    background_tasks: BackgroundTasks,
     user_id: Annotated[str, Depends(current_user_id)],
 ):
     try:
-        state = rag_pipeline.retry_document_ingestion(document_id, user_id)
+        state = await run_in_threadpool(rag_pipeline.retry_document_ingestion, document_id, user_id)
     except rag_pipeline.DocumentNotFound as exc:
         raise HTTPException(404, "Document not found") from exc
     except rag_pipeline.DocumentNotRetryable as exc:
         raise HTTPException(409, "Only failed documents can be retried") from exc
-    background_tasks.add_task(rag_pipeline.ingest_document, document_id)
-    return state
+    await cache_service.invalidate_document_cache(user_id, str(document_id))
+    try:
+        task_id = await run_in_threadpool(celery_tasks.enqueue_task,
+            celery_tasks.process_document_task, [str(document_id), user_id],
+            user_id=user_id, document_id=str(document_id), task_type="pdf_ingestion_retry",
+        )
+    except celery_tasks.TaskQueueUnavailable as exc:
+        await run_in_threadpool(celery_tasks.mark_document_error, str(document_id), user_id,
+                                "Retry could not be queued. Check Redis and the Celery worker.")
+        raise HTTPException(503, "Retry could not be queued; the document is marked Error.") from exc
+    return {**state, "task_id": task_id}
 
 
 @app.post("/documents/{document_id}/rebuild-index", status_code=202)
-def rebuild_document_search_index(
+async def rebuild_document_search_index(
     document_id: uuid.UUID,
-    background_tasks: BackgroundTasks,
     user_id: Annotated[str, Depends(current_user_id)],
 ):
     try:
-        rag_pipeline.prepare_document_index_rebuild(document_id, user_id)
+        await run_in_threadpool(rag_pipeline.prepare_document_index_rebuild, document_id, user_id)
     except rag_pipeline.DocumentNotFound as exc:
         raise HTTPException(404, "Document not found") from exc
     except rag_pipeline.DocumentNotReady as exc:
         raise HTTPException(409, "Only Ready documents can rebuild their search index") from exc
-    background_tasks.add_task(rag_pipeline.rebuild_document_index, document_id, user_id)
-    return {"document_id": str(document_id), "status": "Processing", "processing_error": None}
+    await cache_service.invalidate_document_cache(user_id, str(document_id))
+    try:
+        task_id = await run_in_threadpool(celery_tasks.enqueue_task,
+            celery_tasks.rebuild_document_index_task, [str(document_id), user_id],
+            user_id=user_id, document_id=str(document_id), task_type="index_rebuild",
+        )
+    except celery_tasks.TaskQueueUnavailable as exc:
+        await run_in_threadpool(celery_tasks.mark_document_error, str(document_id), user_id,
+                                "Index rebuild could not be queued. Check Redis and the Celery worker.")
+        raise HTTPException(503, "Index rebuild could not be queued; the document is marked Error.") from exc
+    return {"document_id": str(document_id), "status": "Processing", "processing_error": None, "task_id": task_id}
 
 
 @app.delete("/documents/{document_id}", status_code=204)
-def remove_document(
+async def remove_document(
     document_id: uuid.UUID,
     user_id: Annotated[str, Depends(current_user_id)],
 ):
     try:
-        rag_pipeline.delete_document(document_id, user_id)
+        await run_in_threadpool(rag_pipeline.delete_document, document_id, user_id)
     except rag_pipeline.DocumentNotFound as exc:
         raise HTTPException(404, "Document not found") from exc
+    await cache_service.invalidate_document_cache(user_id, str(document_id))
     return Response(status_code=204)
 
 
@@ -270,9 +305,33 @@ class Question(BaseModel):
 
 
 @app.post("/questions")
-def ask_question(payload: Question, user_id: Annotated[str, Depends(current_user_id)]):
+async def ask_question(payload: Question, user_id: Annotated[str, Depends(current_user_id)]):
     try:
-        return rag_pipeline.answer_question(payload.document_id, user_id, payload.question)
+        key = cache_service.rag_cache_key(
+            user_id,
+            str(payload.document_id),
+            payload.question,
+            model=rag_pipeline.LLM_MODEL,
+            top_k=rag_pipeline.TOP_K,
+            embedding_model=rag_pipeline.EMBEDDING_MODEL,
+            source_fingerprint=await run_in_threadpool(
+                rag_pipeline.get_document_cache_version, payload.document_id, user_id
+            ),
+        )
+        # Validate ownership and readiness even on a cache hit; Redis is only an accelerator.
+        document_state = await run_in_threadpool(
+            rag_pipeline.get_document_status, payload.document_id, user_id
+        )
+        if document_state["status"] != "Ready":
+            raise rag_pipeline.DocumentNotReady
+        cached = await cache_service.get_json(key)
+        if cached is not None:
+            return cached
+        answer = await run_in_threadpool(
+            rag_pipeline.answer_question, payload.document_id, user_id, payload.question
+        )
+        await cache_service.set_json(key, answer, cache_service.RAG_CACHE_TTL_SECONDS)
+        return answer
     except rag_pipeline.DocumentNotFound as exc:
         raise HTTPException(404, "Document not found") from exc
     except rag_pipeline.DocumentNotReady as exc:
@@ -280,15 +339,26 @@ def ask_question(payload: Question, user_id: Annotated[str, Depends(current_user
 
 
 @app.post("/documents/{document_id}/summary", status_code=202)
-def start_summary(
+async def start_summary(
     document_id: uuid.UUID,
-    background_tasks: BackgroundTasks,
     user_id: Annotated[str, Depends(current_user_id)],
 ):
     try:
-        state, should_start = rag_pipeline.start_document_summary(document_id, user_id)
+        state, should_start = await run_in_threadpool(rag_pipeline.start_document_summary, document_id, user_id)
         if should_start:
-            background_tasks.add_task(rag_pipeline.run_document_summary, document_id, user_id)
+            await cache_service.invalidate_document_cache(user_id, str(document_id))
+            try:
+                task_id = await run_in_threadpool(celery_tasks.enqueue_task,
+                    celery_tasks.summarize_document_task, [str(document_id), user_id],
+                    user_id=user_id, document_id=str(document_id), task_type="document_summary",
+                )
+            except celery_tasks.TaskQueueUnavailable as exc:
+                await run_in_threadpool(
+                    celery_tasks.mark_summary_error, str(document_id), user_id,
+                    "Summary job could not be queued. Check Redis and the Celery worker.",
+                )
+                raise HTTPException(503, "Summary could not be queued; its status is Error.") from exc
+            return {**state, "task_id": task_id}
         return state
     except rag_pipeline.DocumentNotFound as exc:
         raise HTTPException(404, "Document not found") from exc
@@ -297,9 +367,19 @@ def start_summary(
 
 
 @app.get("/documents/{document_id}/summary")
-def document_summary(document_id: uuid.UUID, user_id: Annotated[str, Depends(current_user_id)]):
+async def document_summary(document_id: uuid.UUID, user_id: Annotated[str, Depends(current_user_id)]):
     try:
-        return rag_pipeline.get_document_summary(document_id, user_id)
+        version = await run_in_threadpool(rag_pipeline.get_document_cache_version, document_id, user_id)
+        key = cache_service.summary_cache_key(
+            user_id, str(document_id), version, model=rag_pipeline.LLM_MODEL
+        )
+        cached = await cache_service.get_json(key)
+        if cached is not None and cached.get("status") == "Ready":
+            return cached
+        state = await run_in_threadpool(rag_pipeline.get_document_summary, document_id, user_id)
+        if state.get("status") == "Ready":
+            await cache_service.set_json(key, state, cache_service.SUMMARY_CACHE_TTL_SECONDS)
+        return state
     except rag_pipeline.DocumentNotFound as exc:
         raise HTTPException(404, "Document not found") from exc
 
@@ -309,18 +389,30 @@ class IssueAnalysisRequest(BaseModel):
 
 
 @app.post("/documents/{document_id}/issues", status_code=202)
-def start_issue_analysis(
+async def start_issue_analysis(
     document_id: uuid.UUID,
     payload: IssueAnalysisRequest,
-    background_tasks: BackgroundTasks,
     user_id: Annotated[str, Depends(current_user_id)],
 ):
     try:
-        state, should_start = rag_pipeline.start_issue_analysis(document_id, user_id, payload.perspective)
+        state, should_start = await run_in_threadpool(
+            rag_pipeline.start_issue_analysis, document_id, user_id, payload.perspective
+        )
         if should_start:
-            background_tasks.add_task(
-                rag_pipeline.run_issue_analysis, document_id, user_id, payload.perspective.casefold()
-            )
+            try:
+                task_id = await run_in_threadpool(celery_tasks.enqueue_task,
+                    celery_tasks.review_document_issues_task,
+                    [str(document_id), user_id, payload.perspective.casefold()],
+                    user_id=user_id, document_id=str(document_id), task_type="risk_review",
+                )
+            except celery_tasks.TaskQueueUnavailable as exc:
+                await run_in_threadpool(
+                    celery_tasks.mark_issue_error, str(document_id), user_id,
+                    payload.perspective.casefold(),
+                    "Risk review could not be queued. Check Redis and the Celery worker.",
+                )
+                raise HTTPException(503, "Risk review could not be queued; its status is Error.") from exc
+            return {**state, "task_id": task_id}
         return state
     except rag_pipeline.DocumentNotFound as exc:
         raise HTTPException(404, "Document not found") from exc
@@ -350,20 +442,29 @@ class DocumentComparisonRequest(BaseModel):
 
 
 @app.post("/comparisons", status_code=202)
-def start_comparison(
+async def start_comparison(
     payload: DocumentComparisonRequest,
-    background_tasks: BackgroundTasks,
     user_id: Annotated[str, Depends(current_user_id)],
 ):
     try:
-        state, should_start = rag_pipeline.start_document_comparison(
-            payload.document_a_id, payload.document_b_id, user_id
+        state, should_start = await run_in_threadpool(
+            rag_pipeline.start_document_comparison,
+            payload.document_a_id, payload.document_b_id, user_id,
         )
         if should_start:
-            background_tasks.add_task(
-                rag_pipeline.run_document_comparison,
-                uuid.UUID(state["comparison_id"]), user_id,
-            )
+            comparison_id = state["comparison_id"]
+            try:
+                task_id = await run_in_threadpool(celery_tasks.enqueue_task,
+                    celery_tasks.compare_documents_task, [comparison_id, user_id],
+                    user_id=user_id, document_id=None, task_type="document_comparison",
+                )
+            except celery_tasks.TaskQueueUnavailable as exc:
+                await run_in_threadpool(
+                    celery_tasks.mark_comparison_error, comparison_id, user_id,
+                    "Comparison could not be queued. Check Redis and the Celery worker.",
+                )
+                raise HTTPException(503, "Comparison could not be queued; its status is Error.") from exc
+            return {**state, "task_id": task_id}
         return state
     except rag_pipeline.DocumentNotFound as exc:
         raise HTTPException(404, "Both documents must belong to this user") from exc
@@ -382,6 +483,14 @@ def comparison_status(
         return rag_pipeline.get_document_comparison(comparison_id, user_id)
     except rag_pipeline.DocumentNotFound as exc:
         raise HTTPException(404, "Comparison not found") from exc
+
+
+@app.get("/tasks/{task_id}")
+async def task_status(task_id: str, user_id: Annotated[str, Depends(current_user_id)]):
+    state = await run_in_threadpool(celery_tasks.task_status_response, task_id, user_id)
+    if state is None:
+        raise HTTPException(404, "Task not found")
+    return state
 
 
 @app.get("/documents/{document_id}/file")

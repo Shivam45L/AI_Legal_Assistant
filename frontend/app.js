@@ -738,7 +738,7 @@ function activateCurrentView() {
     if (active) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });
-  document.title = `${route.title} — LexAI`;
+  document.title = `${route.title} — JurisAI`;
   document.body.classList.toggle("dashboard-route", Boolean(route.dashboard));
   syncDashboardRefreshTimer();
   return true;
@@ -1251,13 +1251,20 @@ analyzeIssuesButton.addEventListener("click", async () => {
 
 async function openPdfPage(path, page, container) {
   try {
-    const response = await apiFetch(path);
+    const response = await apiFetch(pageOnlyUrl(path, page));
     if (!response.ok) throw new Error("Could not open the source PDF");
     const blobUrl = URL.createObjectURL(await response.blob());
-    window.open(`${blobUrl}#page=${page}`, "_blank", "noopener");
+    window.open(`${blobUrl}#page=1`, "_blank", "noopener");
   } catch (error) {
     container.append(document.createTextNode(` ${error.message}`));
   }
+}
+
+function pageOnlyUrl(path, page) {
+  // Older saved citations point at the full PDF; convert them to its cited page.
+  const cleanPath = path.split("#", 1)[0];
+  if (/\/file$/.test(cleanPath)) return `${cleanPath.replace(/\/file$/, "")}/pages/${page}`;
+  return cleanPath;
 }
 
 function renderSummary(points) {
@@ -1426,12 +1433,12 @@ async function selectCitation(citation, index) {
   const answerLists = conversation.querySelectorAll(".lx-answer-citation-list");
   if (answerLists.length) setCitationButtonsSelected(answerLists[answerLists.length - 1], index);
   try {
-    const response = await apiFetch(citation.page_url);
+    const response = await apiFetch(pageOnlyUrl(citation.page_url, citation.page_number));
     if (!response.ok) throw new Error("Could not load the cited page.");
     const nextBlobUrl = URL.createObjectURL(await response.blob());
     if (sourceBlobUrl) URL.revokeObjectURL(sourceBlobUrl);
     sourceBlobUrl = nextBlobUrl;
-    sourceFrame.src = `${sourceBlobUrl}#page=${citation.page_number}`;
+    sourceFrame.src = `${sourceBlobUrl}#page=1`;
     sourceFrameWrap.hidden = false;
     sourceFrame.hidden = false;
     sourceEmptyState.hidden = true;

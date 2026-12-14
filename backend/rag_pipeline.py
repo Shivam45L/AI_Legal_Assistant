@@ -196,9 +196,8 @@ class DocumentNotRetryable(Exception):
     pass
 
 
-def initialize() -> None:
-    """Create PostgreSQL tables and load the embedding model."""
-    global embedder
+def initialize(*, load_embedding_model: bool = True) -> None:
+    """Create/migrate PostgreSQL tables and optionally preload embeddings."""
     try:
         pytesseract.get_tesseract_version()
     except pytesseract.TesseractNotFoundError as exc:
@@ -209,6 +208,10 @@ def initialize() -> None:
     # Existing databases need the new ordering column added explicitly.
     with engine.begin() as connection:
         connection.execute(text("ALTER TABLE clauses ADD COLUMN IF NOT EXISTS clause_order INTEGER"))
+        connection.execute(text(
+            "ALTER TABLE background_jobs ADD COLUMN IF NOT EXISTS "
+            "arguments_json TEXT NOT NULL DEFAULT '[]'"
+        ))
         connection.execute(text("ALTER TABLE documents ADD COLUMN IF NOT EXISTS sha256_fingerprint VARCHAR(64)"))
         connection.execute(text("ALTER TABLE documents ADD COLUMN IF NOT EXISTS processing_error TEXT"))
         connection.execute(text(
@@ -228,7 +231,15 @@ def initialize() -> None:
             FROM missing_orders WHERE c.id = missing_orders.id
         """))
     backfill_document_fingerprints()
-    embedder = SentenceTransformer(EMBEDDING_MODEL)
+    if load_embedding_model:
+        initialize_embedding_model()
+
+
+def initialize_embedding_model() -> None:
+    """Load the embedding model once in this process (API or Celery worker)."""
+    global embedder
+    if embedder is None:
+        embedder = SentenceTransformer(EMBEDDING_MODEL)
 
 
 def fingerprint_pdf(pdf_bytes: bytes) -> str:
@@ -294,6 +305,18 @@ def get_document_status(document_id: uuid.UUID, user_id: str) -> dict:
             "document_id": str(document.id), "filename": document.filename,
             "status": document.status, "processing_error": document.processing_error,
         }
+
+
+def get_document_cache_version(document_id: uuid.UUID, user_id: str) -> str:
+    """Return a content-derived version after checking the document owner."""
+    with SessionLocal() as db:
+        document = db.scalar(select(Document).where(
+            Document.id == document_id,
+            Document.user_id == user_id,
+        ))
+        if document is None:
+            raise DocumentNotFound
+        return document.sha256_fingerprint or document.created_at.isoformat()
 
 
 def get_original_pdf(document_id: uuid.UUID, user_id: str) -> tuple[str, bytes]:
@@ -380,15 +403,23 @@ def delete_document_vectors(document_id: uuid.UUID) -> None:
     chunks_collection.delete(where={"document_id": str(document_id)})
 
 
-def ingest_document(document_id: uuid.UUID) -> None:
+def ingest_document(document_id: uuid.UUID, progress_callback=None) -> None:
     with SessionLocal() as db:
         document = db.get(Document, document_id)
         if document is None:
             return
         try:
+            # Re-delivery after a worker restart must not leave duplicate clauses/vectors.
+            delete_document_vectors(document_id)
+            db.execute(delete(Clause).where(
+                Clause.document_id == document_id,
+                Clause.user_id == document.user_id,
+            ))
+            db.flush()
             reader = PdfReader(BytesIO(document.pdf_bytes))
             records: list[tuple[Clause, list[tuple[str, str]]]] = []
             with pdfium.PdfDocument(document.pdf_bytes) as rendered_pdf:
+                total_pages = max(1, len(reader.pages))
                 for page_number, page in enumerate(reader.pages, start=1):
                     native_text = page.extract_text() or ""
                     ocr_text = ocr_pdf_page(rendered_pdf[page_number - 1])
@@ -404,6 +435,14 @@ def ingest_document(document_id: uuid.UUID) -> None:
                         )
                         parts = [(str(uuid.uuid4()), chunk) for chunk in split_chunks(clause_text)]
                         records.append((clause, parts))
+                    if progress_callback:
+                        progress_callback(
+                            f"Extracting and OCR page {page_number} of {total_pages}",
+                            10 + int(50 * page_number / total_pages),
+                        )
+
+            if progress_callback:
+                progress_callback("Saving clauses and preparing chunks", 65)
 
             for clause, _ in records:
                 db.add(clause)
@@ -425,12 +464,18 @@ def ingest_document(document_id: uuid.UUID) -> None:
             if texts:
                 if embedder is None:
                     raise RuntimeError("Embedding model has not been initialized")
+                if progress_callback:
+                    progress_callback("Generating embeddings", 80)
                 vectors = embedder.encode(texts, normalize_embeddings=True).tolist()
+                if progress_callback:
+                    progress_callback("Adding passages to ChromaDB", 95)
                 chunks_collection.add(ids=ids, documents=texts, metadatas=metadatas, embeddings=vectors)
 
             document.status = "Ready"
             document.processing_error = None
             db.commit()
+            if progress_callback:
+                progress_callback("Document ready", 100)
         except Exception as exc:
             db.rollback()
             cleanup_error = None
@@ -730,7 +775,7 @@ def _map_clause_summary(clause_id: uuid.UUID, page_number: int, clause_type: str
     return (response.content or "").strip()
 
 
-def run_document_summary(document_id: uuid.UUID, user_id: str) -> None:
+def run_document_summary(document_id: uuid.UUID, user_id: str, progress_callback=None) -> None:
     """Map clauses in parallel, cache each map result, then reduce in document order."""
     try:
         with SessionLocal() as db:
@@ -751,6 +796,7 @@ def run_document_summary(document_id: uuid.UUID, user_id: str) -> None:
 
         pending = [row for row in clause_rows if row[0] not in cached]
         if pending:
+            completed = 0
             with ThreadPoolExecutor(max_workers=min(SUMMARY_MAX_WORKERS, len(pending))) as pool:
                 futures = {
                     pool.submit(_map_clause_summary, row[0], row[1], row[2], row[3]): row
@@ -768,6 +814,12 @@ def run_document_summary(document_id: uuid.UUID, user_id: str) -> None:
                             summary_text=mapped,
                         ))
                         db.commit()
+                    completed += 1
+                    if progress_callback:
+                        progress_callback(
+                            f"Summarizing clause {completed} of {len(pending)}",
+                            10 + int(70 * completed / len(pending)),
+                        )
 
         ordered_summaries = [
             {
@@ -777,6 +829,8 @@ def run_document_summary(document_id: uuid.UUID, user_id: str) -> None:
             for row in clause_rows
         ]
         if ordered_summaries:
+            if progress_callback:
+                progress_callback("Combining clause summaries", 85)
             reduce_prompt = (
                 "Create a concise document summary from the supplied clause summaries only. "
                 "Return valid JSON exactly shaped as {\"points\":[{\"text\":\"...\","
@@ -812,6 +866,8 @@ def run_document_summary(document_id: uuid.UUID, user_id: str) -> None:
                 summary.status = "Ready"
                 summary.error_message = None
                 db.commit()
+        if progress_callback:
+            progress_callback("Summary ready", 100)
     except Exception as exc:
         with SessionLocal() as db:
             summary = db.get(DocumentSummary, document_id)
