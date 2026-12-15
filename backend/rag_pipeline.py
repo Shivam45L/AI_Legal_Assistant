@@ -710,7 +710,7 @@ def answer_question(document_id: uuid.UUID, user_id: str, question: str) -> dict
                 "chunk_id": chunk_id,
                 "snippet": by_id[chunk_id]["text"],
                 "page_number": by_id[chunk_id]["page_number"],
-                "page_url": f"/documents/{document_id}/file#page={by_id[chunk_id]['page_number']}",
+                "page_url": f"/documents/{document_id}/pages/{by_id[chunk_id]['page_number']}",
             }
             for chunk_id in used_ids
         ]
@@ -853,7 +853,7 @@ def run_document_summary(document_id: uuid.UUID, user_id: str, progress_callback
                         "clause_id": ref,
                         "page_number": match["page_number"],
                         "clause_type": match["clause_type"],
-                        "page_url": f"/documents/{document_id}/file#page={match['page_number']}",
+                        "page_url": f"/documents/{document_id}/pages/{match['page_number']}",
                     })
                 points.append({"text": point["text"].strip(), "clause_refs": references})
         else:
@@ -957,7 +957,7 @@ def _analyze_clause_issues(clause: Clause, perspective: str) -> dict:
             "evidence": "\n".join(dict.fromkeys(exact_quotes)),
             "references": [{
                 "clause_id": str(clause.id), "page_number": clause.page_number,
-                "page_url": f"/documents/{clause.document_id}/file#page={clause.page_number}",
+                "page_url": f"/documents/{clause.document_id}/pages/{clause.page_number}",
             }],
         })
 
@@ -1223,7 +1223,7 @@ def _comparison_clause_ref(clause: Clause, document_id: uuid.UUID) -> dict:
     return {
         "clause_id": str(clause.id), "page_number": clause.page_number,
         "clause_type": clause.clause_type, "text": clause.full_text,
-        "page_url": f"/documents/{document_id}/file#page={clause.page_number}",
+        "page_url": f"/documents/{document_id}/pages/{clause.page_number}",
     }
 
 

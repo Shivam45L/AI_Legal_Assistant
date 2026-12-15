@@ -55,7 +55,7 @@ def rag_cache_key(
         "top_k": int(top_k),
         "embedding_model": embedding_model,
         "source_fingerprint": source_fingerprint,
-        "prompt_version": 1,
+        "prompt_version": 2,
     })
     return f"{CACHE_NAMESPACE}:rag:{scope_user}:{scope_document}:{scope_query}"
 

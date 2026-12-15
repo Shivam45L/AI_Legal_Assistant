@@ -22,8 +22,8 @@ FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     try:
-        # The API does not embed during requests; load the model in Celery workers instead.
-        rag_pipeline.initialize(load_embedding_model=False)
+        # Q&A embeds queries in the API process; Celery workers load their own model for ingestion.
+        rag_pipeline.initialize(load_embedding_model=True)
         yield
     finally:
         await redis_client.close_redis_client()
@@ -503,4 +503,33 @@ def original_pdf(document_id: uuid.UUID, user_id: Annotated[str, Depends(current
         content=pdf_bytes,
         media_type="application/pdf",
         headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )
+
+
+@app.get("/documents/{document_id}/pages/{page_number}")
+def original_pdf_page(
+    document_id: uuid.UUID,
+    page_number: int,
+    user_id: Annotated[str, Depends(current_user_id)],
+):
+    """Return only the cited source page, rather than the complete PDF."""
+    try:
+        _, pdf_bytes = rag_pipeline.get_original_pdf(document_id, user_id)
+    except rag_pipeline.DocumentNotFound as exc:
+        raise HTTPException(404, "Document not found") from exc
+
+    from io import BytesIO
+    from PyPDF2 import PdfReader, PdfWriter
+
+    reader = PdfReader(BytesIO(pdf_bytes))
+    if page_number < 1 or page_number > len(reader.pages):
+        raise HTTPException(404, "Page not found")
+    writer = PdfWriter()
+    writer.add_page(reader.pages[page_number - 1])
+    output = BytesIO()
+    writer.write(output)
+    return Response(
+        content=output.getvalue(),
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'inline; filename="source-page.pdf"'},
     )
