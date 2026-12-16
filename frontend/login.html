@@ -4,24 +4,39 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Log in — JurisAI</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,500;8..60,600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/styles.css">
+  <link rel="icon" href="/favicon.ico" type="image/svg+xml">
 </head>
 <body class="auth-page">
   <main class="auth-shell">
-    <a class="brand auth-brand" href="/login" aria-label="JurisAI"><span class="brand-mark">J</span><span class="brand-copy"><strong>JurisAI</strong><small>Legal document workspace</small></span></a>
-    <section class="auth-card" aria-labelledby="authTitle">
-      <p class="eyebrow">WELCOME BACK</p>
-      <h1 id="authTitle">Log in to JurisAI</h1>
-      <p class="auth-description">Continue reviewing your legal documents.</p>
-      <form id="loginForm" class="auth-form">
-        <label for="identifier">Username or email</label>
-        <input id="identifier" name="identifier" class="text-input" autocomplete="username" required>
-        <label for="password">Password</label>
-        <input id="password" name="password" class="text-input" type="password" autocomplete="current-password" required>
-        <p id="authError" class="auth-error" role="alert" aria-live="polite"></p>
-        <button id="submitButton" class="button button-primary full-width" type="submit">Log in</button>
-      </form>
-      <p class="auth-switch">New to JurisAI? <a href="/signup">Create an account</a></p>
+    <section class="auth-story" aria-label="About JurisAI">
+      <a class="brand auth-brand" href="/login" aria-label="JurisAI"><span class="brand-mark">J</span><span class="brand-copy"><strong>JurisAI</strong><small>Legal document workspace</small></span></a>
+      <div class="auth-story-copy"><p class="eyebrow">CONTRACT REVIEW, WITH CONTEXT</p><h1>Clarity for every clause.</h1><p>Bring your agreements into one workspace. Review the original wording, ask questions, and follow every answer back to its source.</p></div>
+      <div class="auth-product-preview" aria-label="JurisAI review workspace preview">
+        <div class="preview-topline"><span class="preview-dot"></span><span>REVIEW WORKSPACE</span><span class="preview-page">SOURCE · 01</span></div>
+        <div class="preview-columns"><div class="preview-document"><span class="preview-line preview-line-short"></span><span class="preview-line"></span><span class="preview-line preview-line-mid"></span><span class="preview-section-title">TERMINATION</span><span class="preview-line"></span><span class="preview-line preview-line-mid"></span><span class="preview-highlight"></span><span class="preview-line preview-line-short"></span></div><div class="preview-tools"><span class="preview-tool-title">Document tools</span><span class="preview-tool-row"><i></i> Clause summary</span><span class="preview-tool-row"><i></i> Risk review</span><span class="preview-tool-row"><i></i> Compare versions</span><span class="preview-citation">Page citation</span></div></div>
+      </div>
+      <p class="auth-legal-note">AI-assisted analysis, not legal advice.</p>
+    </section>
+    <section class="auth-form-panel" aria-labelledby="authTitle">
+      <div class="auth-card">
+        <p class="eyebrow">WELCOME BACK</p>
+        <h2 id="authTitle">Log in to JurisAI</h2>
+        <p class="auth-description">Continue reviewing your legal documents.</p>
+        <form id="loginForm" class="auth-form">
+          <label for="identifier">Username or email</label>
+          <input id="identifier" name="identifier" class="text-input" autocomplete="username" required>
+          <label for="password">Password</label>
+          <div class="password-field"><input id="password" name="password" class="text-input" type="password" autocomplete="current-password" required><button class="password-toggle" type="button" data-password-toggle="password" aria-label="Show password" aria-pressed="false">Show</button></div>
+          <p id="authError" class="auth-error" role="alert" aria-live="polite"></p>
+          <button id="submitButton" class="button button-primary full-width" type="submit">Log in</button>
+        </form>
+        <p class="auth-switch">New to JurisAI? <a href="/signup">Create an account</a></p>
+      </div>
+      <p class="auth-mobile-note">AI-assisted analysis, not legal advice.</p>
     </section>
   </main>
   <script src="/static/login.js"></script>

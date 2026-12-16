@@ -1,4 +1,3 @@
-"""Password and cookie-session helpers for the Legal AI app."""
 
 from datetime import datetime, timedelta, timezone
 import hashlib

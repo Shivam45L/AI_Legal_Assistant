@@ -2,6 +2,17 @@ const loginForm = document.querySelector("#loginForm");
 const authError = document.querySelector("#authError");
 const submitButton = document.querySelector("#submitButton");
 
+document.querySelectorAll("[data-password-toggle]").forEach(button => {
+  button.addEventListener("click", () => {
+    const input = document.getElementById(button.dataset.passwordToggle);
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    button.textContent = show ? "Hide" : "Show";
+    button.setAttribute("aria-label", `${show ? "Hide" : "Show"} password`);
+    button.setAttribute("aria-pressed", String(show));
+  });
+});
+
 function clearLexaiStorage() {
   try {
     for (let index = localStorage.length - 1; index >= 0; index -= 1) {
@@ -15,6 +26,7 @@ loginForm.addEventListener("submit", async event => {
   event.preventDefault();
   authError.textContent = "";
   submitButton.disabled = true;
+  submitButton.textContent = "Signing in…";
   try {
     const response = await fetch("/auth/login", {
       method: "POST",
@@ -32,5 +44,6 @@ loginForm.addEventListener("submit", async event => {
   } catch (error) {
     authError.textContent = error.message || "Could not log in. Try again.";
     submitButton.disabled = false;
+    submitButton.textContent = "Log in";
   }
 });

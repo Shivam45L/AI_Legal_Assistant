@@ -2,6 +2,17 @@ const signupForm = document.querySelector("#signupForm");
 const authError = document.querySelector("#authError");
 const submitButton = document.querySelector("#submitButton");
 
+document.querySelectorAll("[data-password-toggle]").forEach(button => {
+  button.addEventListener("click", () => {
+    const input = document.getElementById(button.dataset.passwordToggle);
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    button.textContent = show ? "Hide" : "Show";
+    button.setAttribute("aria-label", `${show ? "Hide" : "Show"} ${input.labels[0].textContent.toLowerCase()}`);
+    button.setAttribute("aria-pressed", String(show));
+  });
+});
+
 function clearLexaiStorage() {
   try {
     for (let index = localStorage.length - 1; index >= 0; index -= 1) {
@@ -21,6 +32,7 @@ signupForm.addEventListener("submit", async event => {
     return;
   }
   submitButton.disabled = true;
+  submitButton.textContent = "Creating account…";
   try {
     const response = await fetch("/auth/signup", {
       method: "POST",
@@ -38,5 +50,6 @@ signupForm.addEventListener("submit", async event => {
   } catch (error) {
     authError.textContent = error.message || "Could not create your account. Try again.";
     submitButton.disabled = false;
+    submitButton.textContent = "Create account";
   }
 });

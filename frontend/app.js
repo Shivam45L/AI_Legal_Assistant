@@ -54,6 +54,14 @@ const accountAvatar = document.querySelector("#accountAvatar");
 const accountIdentifier = document.querySelector("#accountIdentifier");
 const dashboardHeroSummary = document.querySelector("#dashboardHeroSummary");
 const dashboardWorkRow = document.querySelector("#dashboardWorkRow");
+const appSidebar = document.querySelector("#appSidebar");
+const sidebarToggle = document.querySelector("#sidebarToggle");
+const sidebarBackdrop = document.querySelector("#sidebarBackdrop");
+const globalSearchButton = document.querySelector("#globalSearchButton");
+const documentSearchDialog = document.querySelector("#documentSearchDialog");
+const globalDocumentSearch = document.querySelector("#globalDocumentSearch");
+const globalSearchResults = document.querySelector("#globalSearchResults");
+const closeSearchButton = document.querySelector("#closeSearchButton");
 
 let activeDocumentId = null;
 let activeComparisonId = null;
@@ -150,6 +158,7 @@ async function refreshDocuments() {
     const documents = await response.json();
     if (!response.ok) throw new Error(documents.detail || "Could not load documents");
     knownDocuments = documents;
+    renderGlobalSearch();
     totalDocuments.textContent = String(knownDocuments.length);
     readyDocuments.textContent = String(knownDocuments.filter(document => document.status === "Ready").length);
     processingDocuments.textContent = String(knownDocuments.filter(document => document.status === "Processing").length);
@@ -180,6 +189,62 @@ async function refreshDocuments() {
     syncDashboardRefreshTimer();
   }
 }
+
+function renderGlobalSearch() {
+  const query = globalDocumentSearch.value.trim().toLocaleLowerCase();
+  const matches = knownDocuments.filter(item => item.filename.toLocaleLowerCase().includes(query));
+  globalSearchResults.replaceChildren();
+
+  if (!matches.length) {
+    const empty = document.createElement("p");
+    empty.className = "search-empty";
+    empty.textContent = knownDocuments.length ? "No document names match your search." : "Your document library is empty.";
+    globalSearchResults.append(empty);
+    return;
+  }
+
+  matches.slice(0, 8).forEach(item => {
+    const result = document.createElement("button");
+    result.className = "global-search-result";
+    result.type = "button";
+    const name = document.createElement("strong");
+    name.textContent = item.filename;
+    const status = document.createElement("span");
+    status.textContent = item.status;
+    result.append(name, status);
+    result.addEventListener("click", () => {
+      selectDocument(item);
+      documentSearchDialog.close();
+    });
+    globalSearchResults.append(result);
+  });
+}
+
+function setSidebarOpen(open) {
+  document.body.classList.toggle("sidebar-open", open);
+  sidebarToggle.setAttribute("aria-expanded", String(open));
+  sidebarToggle.setAttribute("aria-label", open ? "Close navigation" : "Open navigation");
+  if (open) appSidebar.querySelector(".nav-link")?.focus();
+  else if (window.matchMedia("(max-width: 850px)").matches) sidebarToggle.focus();
+}
+
+globalSearchButton.addEventListener("click", () => {
+  documentSearchDialog.showModal();
+  renderGlobalSearch();
+  globalDocumentSearch.focus();
+});
+globalDocumentSearch.addEventListener("input", renderGlobalSearch);
+closeSearchButton.addEventListener("click", () => documentSearchDialog.close());
+documentSearchDialog.addEventListener("click", event => {
+  if (event.target === documentSearchDialog) documentSearchDialog.close();
+});
+sidebarToggle.addEventListener("click", () => {
+  setSidebarOpen(sidebarToggle.getAttribute("aria-expanded") !== "true");
+});
+sidebarBackdrop.addEventListener("click", () => setSidebarOpen(false));
+document.querySelectorAll(".nav-link").forEach(link => {
+  link.addEventListener("click", () => setSidebarOpen(false));
+});
 
 function isDashboardRoute() {
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
@@ -772,7 +837,14 @@ document.addEventListener("click", event => {
   if (!event.target.closest(".lx-account-menu")) setAccountMenuOpen(false);
 });
 document.addEventListener("keydown", event => {
-  if (event.key === "Escape") setAccountMenuOpen(false);
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    if (!documentSearchDialog.open) globalSearchButton.click();
+  }
+  if (event.key === "Escape") {
+    setAccountMenuOpen(false);
+    if (document.body.classList.contains("sidebar-open")) setSidebarOpen(false);
+  }
 });
 
 async function initializePage() {
