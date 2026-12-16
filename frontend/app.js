@@ -1,5 +1,16 @@
 const uploadForm = document.querySelector("#uploadForm");
 const fileInput = document.querySelector("#pdfFile");
+const chooseFileButton = document.querySelector("#chooseFileButton");
+const uploadPanel = document.querySelector("#uploadPanel");
+const dashboardUploadSlot = document.querySelector("#dashboardUploadSlot");
+const documentsUploadSlot = document.querySelector("#documentsUploadSlot");
+const pdfDropArea = document.querySelector("#pdfDropArea");
+const uploadFileName = document.querySelector("#uploadFileName");
+const uploadFileHint = document.querySelector("#uploadFileHint");
+const uploadProgressPanel = document.querySelector("#uploadProgressPanel");
+const uploadProgress = document.querySelector("#uploadProgress");
+const uploadProgressLabel = document.querySelector("#uploadProgressLabel");
+const uploadProgressPercent = document.querySelector("#uploadProgressPercent");
 const questionForm = document.querySelector("#questionForm");
 const questionInput = document.querySelector("#question");
 const askButton = document.querySelector("#askButton");
@@ -42,6 +53,9 @@ const processingDocuments = document.querySelector("#processingDocuments");
 const attentionDocumentsCount = document.querySelector("#attentionDocuments");
 const dashboardGreeting = document.querySelector("#dashboardGreeting");
 const dashboardGetStarted = document.querySelector("#dashboardGetStarted");
+const dashboardLoading = document.querySelector("#dashboardLoading");
+const dashboardLoadError = document.querySelector("#dashboardLoadError");
+const dashboardRetryLoad = document.querySelector("#dashboardRetryLoad");
 const continuePanel = document.querySelector("#continuePanel");
 const recentPanel = document.querySelector("#recentPanel");
 const recentDocuments = document.querySelector("#recentDocuments");
@@ -72,6 +86,7 @@ let knownDocuments = [];
 let dashboardRefreshTimer = null;
 let documentsRefreshInFlight = false;
 let dashboardRenderSequence = 0;
+let documentListLoadFailed = false;
 let currentCitations = [];
 let currentCitationIndex = -1;
 let sourceBlobUrl = null;
@@ -158,6 +173,9 @@ async function refreshDocuments() {
     const documents = await response.json();
     if (!response.ok) throw new Error(documents.detail || "Could not load documents");
     knownDocuments = documents;
+    documentListLoadFailed = false;
+    dashboardLoading.classList.add("hidden");
+    dashboardLoadError.classList.add("hidden");
     renderGlobalSearch();
     totalDocuments.textContent = String(knownDocuments.length);
     readyDocuments.textContent = String(knownDocuments.filter(document => document.status === "Ready").length);
@@ -180,9 +198,24 @@ async function refreshDocuments() {
       ? "Upload two documents to compare them."
       : "Choose two Ready documents. Document A is compared against Document B.";
     updateCompareButton();
-  } catch (error) {
-    comparisonStatus.textContent = error.message;
+  } catch {
+    documentListLoadFailed = true;
+    dashboardLoading.classList.add("hidden");
+    dashboardLoadError.classList.remove("hidden");
+    dashboardLoadError.querySelector("strong").textContent = knownDocuments.length
+      ? "Could not refresh your documents."
+      : "Documents are unavailable right now.";
+    dashboardLoadError.querySelector("p").textContent = knownDocuments.length
+      ? "Showing the last loaded list. Try refreshing again."
+      : "Try refreshing your library.";
+    comparisonStatus.textContent = "Could not load documents. Refresh and try again.";
     compareButton.disabled = true;
+    documentCountLabel.textContent = "Unavailable";
+    documentsList.replaceChildren();
+    const message = document.createElement("p");
+    message.className = "empty-state lx-documents-empty";
+    message.textContent = "We couldn’t load your documents. Use Refresh to try again.";
+    documentsList.append(message);
   } finally {
     documentsRefreshInFlight = false;
     renderDashboard();
@@ -267,7 +300,7 @@ function dashboardStatusLabel(status) {
   const label = document.createElement("span");
   const normalized = ["Ready", "Processing", "Error"].includes(status) ? status : "Not started";
   label.className = `status-label lx-chip lx-chip-${normalized.toLowerCase().replaceAll(" ", "-")}`;
-  label.textContent = status || "Unknown";
+  label.textContent = status === "Error" ? "Failed" : status || "Unknown";
   return label;
 }
 
@@ -290,11 +323,71 @@ function dashboardUploadedDate(documentItem) {
     time.textContent = "Upload date unavailable";
   } else {
     time.dateTime = date.toISOString();
-    time.textContent = `Uploaded ${date.toLocaleDateString(undefined, {
-      year: "numeric", month: "short", day: "numeric",
-    })}`;
+    const elapsed = date.getTime() - Date.now();
+    const units = [
+      [31536000000, "year"], [2592000000, "month"], [604800000, "week"],
+      [86400000, "day"], [3600000, "hour"], [60000, "minute"],
+    ];
+    const [unitSize, unitName] = units.find(([size]) => Math.abs(elapsed) >= size) || [60000, "minute"];
+    time.textContent = `Uploaded ${new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(Math.round(elapsed / unitSize), unitName)}`;
+    time.title = date.toLocaleString();
   }
   return time;
+}
+
+function updateUploadSelection(file, wasDropped = false) {
+  uploadMessage.textContent = "";
+  uploadMessage.classList.remove("error");
+  if (!file) {
+    uploadFileName.textContent = "Drop a PDF here";
+    uploadFileHint.textContent = "or choose a file from your device";
+    return false;
+  }
+  if (!file.name.toLowerCase().endsWith(".pdf")) {
+    fileInput.value = "";
+    uploadFileName.textContent = "PDF files only";
+    uploadFileHint.textContent = "Choose a file ending in .pdf";
+    uploadMessage.textContent = "Choose a PDF file to continue.";
+    uploadMessage.classList.add("error");
+    return false;
+  }
+  if (wasDropped) {
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    fileInput.files = transfer.files;
+  }
+  uploadFileName.textContent = file.name;
+  uploadFileHint.textContent = "PDF selected · Ready to upload";
+  return true;
+}
+
+function setDocumentActionError(message) {
+  uploadMessage.textContent = message;
+  uploadMessage.classList.add("error");
+}
+
+function renderUploadProgress(taskState) {
+  if (!taskState || taskState.status === "Error") {
+    uploadProgressPanel.hidden = true;
+    return;
+  }
+  uploadProgressPanel.hidden = false;
+  if (taskState.status === "Success") {
+    uploadProgressLabel.textContent = "Document ready";
+    uploadProgress.value = 100;
+    uploadProgressPercent.textContent = "100%";
+    return;
+  }
+  if (typeof taskState.progress === "number" && Number.isFinite(taskState.progress)) {
+    uploadProgress.value = Math.max(0, Math.min(100, taskState.progress));
+    uploadProgressPercent.textContent = `${Math.round(uploadProgress.value)}%`;
+  } else {
+    uploadProgress.removeAttribute("value");
+    uploadProgressPercent.textContent = "";
+  }
+  uploadProgressLabel.textContent = taskState.status === "Queued"
+    ? "Queued for processing"
+    : "Processing your PDF";
 }
 
 function readableState(state) {
@@ -446,7 +539,7 @@ function renderRecentDocuments() {
     const active = item.document_id === activeDocumentId;
     if (item.status === "Error") {
       const retry = document.createElement("button");
-      retry.className = "button button-quiet lx-table-button";
+      retry.className = "button button-quiet lx-table-button document-retry";
       retry.type = "button";
       retry.textContent = "Retry";
       retry.addEventListener("click", () => retryDocument(item));
@@ -492,7 +585,7 @@ function renderAttentionDocuments() {
     if (item.status === "Error") {
       const error = document.createElement("p");
       error.className = "dashboard-processing-error";
-      error.textContent = item.processing_error || "Document processing failed. Retry when ready.";
+      error.textContent = "Processing could not finish. Retry this PDF to try again.";
       const retry = document.createElement("button");
       retry.className = "button button-primary document-retry lx-small-action";
       retry.type = "button";
@@ -509,16 +602,10 @@ function renderAttentionDocuments() {
       actions.append(retry, remove);
       row.append(error, actions);
     } else {
-      const progress = document.createElement("div");
-      progress.className = "lx-progress-track";
-      progress.setAttribute("role", "progressbar");
-      progress.setAttribute("aria-label", `Processing ${item.filename}`);
-      const bar = document.createElement("span");
-      progress.append(bar);
       const note = document.createElement("p");
       note.className = "lx-processing-note";
-      note.textContent = "Extracting clauses. This updates on its own.";
-      row.append(progress, note);
+      note.textContent = "Processing continues in the background.";
+      row.append(note);
     }
     attentionList.append(row);
   }
@@ -528,7 +615,8 @@ async function renderDashboard() {
   if (!isDashboardRoute()) return;
   const renderId = ++dashboardRenderSequence;
   const hasDocuments = knownDocuments.length > 0;
-  dashboardGetStarted.classList.toggle("hidden", hasDocuments);
+  dashboardGetStarted.classList.toggle("hidden", hasDocuments || documentListLoadFailed);
+  dashboardLoadError.classList.toggle("hidden", !documentListLoadFailed);
   dashboardWorkRow.classList.toggle("hidden", !hasDocuments);
   continuePanel.classList.toggle("hidden", !hasDocuments);
   recentPanel.classList.toggle("hidden", !hasDocuments);
@@ -543,7 +631,11 @@ async function renderDashboard() {
   renderAttentionDocuments();
   const attentionCount = knownDocuments.filter(item => item.status === "Error").length;
   const count = knownDocuments.length;
-  dashboardHeroSummary.textContent = `${count} ${count === 1 ? "document" : "documents"} in your workspace.${attentionCount ? ` ${attentionCount} ${attentionCount === 1 ? "needs" : "need"} attention before you can review ${attentionCount === 1 ? "it" : "them"}.` : ""}`;
+  const countLabel = `${count} ${count === 1 ? "document" : "documents"}`;
+  const attentionLabel = attentionCount === 1 ? "1 document needs" : `${attentionCount} documents need`;
+  dashboardHeroSummary.textContent = attentionCount
+    ? `${countLabel} in your workspace · ${attentionLabel} attention.`
+    : `${countLabel} in your workspace.`;
 
   if (!selectedDocument || selectedDocument.status !== "Ready") return;
   const [summaryState, clientRiskState, vendorRiskState] = await Promise.all([
@@ -566,27 +658,50 @@ async function renderDashboard() {
 
 function renderDocuments() {
   const query = documentSearch.value.trim().toLowerCase();
-  const visibleDocuments = knownDocuments.filter(document => document.filename.toLowerCase().includes(query));
+  const visibleDocuments = knownDocuments.filter(item => item.filename.toLowerCase().includes(query));
   documentsList.replaceChildren();
-  documentCountLabel.textContent = `${visibleDocuments.length} ${visibleDocuments.length === 1 ? "file" : "files"}`;
+  documentCountLabel.textContent = query
+    ? `${visibleDocuments.length} of ${knownDocuments.length} files`
+    : `${knownDocuments.length} ${knownDocuments.length === 1 ? "file" : "files"}`;
+
   if (!visibleDocuments.length) {
     const empty = document.createElement("div");
-    empty.className = "empty-state";
-    const icon = document.createElement("span");
-    icon.className = "empty-icon";
-    icon.textContent = "▤";
+    empty.className = "empty-state lx-documents-empty";
     const title = document.createElement("strong");
     title.textContent = knownDocuments.length ? "No matching documents" : "No documents yet";
     const description = document.createElement("p");
-    description.textContent = knownDocuments.length ? "Try another file name." : "Upload a PDF to begin your review.";
-    empty.append(icon, title, description);
+    description.textContent = knownDocuments.length
+      ? "Try a different document name."
+      : "Upload a PDF to begin your review.";
+    empty.append(title, description);
+    if (!knownDocuments.length) {
+      const uploadLink = document.createElement("a");
+      uploadLink.className = "button button-primary";
+      uploadLink.href = "#uploadPanel";
+      uploadLink.textContent = "Upload a PDF";
+      empty.append(uploadLink);
+    }
     documentsList.append(empty);
     return;
   }
 
+  const header = document.createElement("div");
+  header.className = "lx-document-row lx-document-row-header";
+  header.setAttribute("aria-hidden", "true");
+  for (const label of ["DOCUMENT", "STATUS", "UPLOADED", "ACTIONS"]) {
+    const cell = document.createElement("span");
+    cell.textContent = label;
+    header.append(cell);
+  }
+  documentsList.append(header);
+
   for (const item of visibleDocuments) {
     const row = document.createElement("article");
-    row.className = `document-row${item.document_id === activeDocumentId ? " is-active" : ""}`;
+    row.className = `document-row lx-document-row${item.document_id === activeDocumentId ? " is-active" : ""}`;
+    row.setAttribute("role", "listitem");
+
+    const documentCell = document.createElement("div");
+    documentCell.className = "lx-document-name-cell";
     const fileIcon = document.createElement("span");
     fileIcon.className = "file-icon";
     fileIcon.textContent = "PDF";
@@ -594,30 +709,45 @@ function renderDocuments() {
     details.className = "document-details";
     const name = document.createElement("strong");
     name.textContent = item.filename;
-    const statusWrap = document.createElement("span");
-    statusWrap.className = `status-label ${item.status.toLowerCase()}`;
-    statusWrap.textContent = item.status;
-    statusWrap.title = item.processing_error || `Status: ${item.status}`;
-    details.append(name, statusWrap);
-    if (item.status === "Error" && item.processing_error) {
-      const error = document.createElement("small");
-      error.className = "document-error";
-      error.textContent = `Processing failed: ${item.processing_error}`;
-      details.append(error);
-    }
+    const fileType = document.createElement("span");
+    fileType.textContent = "PDF document";
+    details.append(name, fileType);
+    documentCell.append(fileIcon, details);
+
+    const statusCell = document.createElement("div");
+    statusCell.className = "lx-document-status";
+    statusCell.append(dashboardStatusLabel(item.status));
+    const dateCell = document.createElement("div");
+    dateCell.className = "lx-document-date";
+    dateCell.append(dashboardUploadedDate(item));
+
     const actions = document.createElement("div");
-    actions.className = "document-actions";
+    actions.className = "document-actions lx-document-actions";
     const select = document.createElement("button");
     select.className = "select-document";
     select.type = "button";
-    select.textContent = "Use";
+    select.textContent = item.document_id === activeDocumentId ? "In use" : "Use";
     select.setAttribute("aria-pressed", String(item.document_id === activeDocumentId));
     select.setAttribute("aria-label", `Select ${item.filename}`);
     select.addEventListener("click", () => selectDocument(item));
     actions.append(select);
+
+    const open = document.createElement("a");
+    open.className = "document-action";
+    open.href = `/documents/${encodeURIComponent(item.document_id)}/file`;
+    open.target = "_blank";
+    open.rel = "noopener";
+    open.textContent = "Open";
+    open.setAttribute("aria-label", `Open ${item.filename}`);
+    actions.append(open);
+
     if (item.status === "Error") {
+      const error = document.createElement("small");
+      error.className = "document-error";
+      error.textContent = "Processing could not finish. Retry this PDF to try again.";
+      documentCell.append(error);
       const retry = document.createElement("button");
-      retry.className = "document-action";
+      retry.className = "document-action document-retry";
       retry.type = "button";
       retry.textContent = "Retry";
       retry.setAttribute("aria-label", `Retry processing ${item.filename}`);
@@ -640,13 +770,15 @@ function renderDocuments() {
     remove.setAttribute("aria-label", `Delete ${item.filename}`);
     remove.addEventListener("click", () => removeDocument(item));
     actions.append(remove);
-    row.append(fileIcon, details, actions);
+
+    row.append(documentCell, statusCell, dateCell, actions);
     documentsList.append(row);
   }
 }
 
 function selectDocument(item) {
   activeDocumentId = item.document_id;
+  renderUploadProgress(null);
   saveSetting(DOCUMENT_STORAGE_KEY, activeDocumentId);
   documentName.textContent = item.filename;
   activeDocumentContext.classList.remove("hidden");
@@ -660,7 +792,7 @@ function selectDocument(item) {
   conversation.replaceChildren();
   addMessage(`“${item.filename}” is selected. Ask a question or choose a review tool.`, "assistant");
   uploadMessage.textContent = item.status === "Ready" ? "Ready for review." :
-    item.status === "Error" ? (item.processing_error || "Processing failed. Use Retry to try again.") :
+    item.status === "Error" ? "Processing could not finish. Retry this PDF to try again." :
       "Document processing is in progress.";
   uploadMessage.classList.remove("error");
   renderDocuments();
@@ -668,18 +800,32 @@ function selectDocument(item) {
   if (item.status === "Processing") updateStatus();
 }
 
-async function watchDocumentProcessing(documentId) {
+async function refreshUploadTaskProgress(taskId) {
+  if (!taskId) return;
+  try {
+    const response = await apiFetch(`/tasks/${encodeURIComponent(taskId)}`);
+    if (response.ok) renderUploadProgress(await response.json());
+  } catch {
+    // Document status polling remains available if task progress is unavailable.
+  }
+}
+
+async function watchDocumentProcessing(documentId, taskId = null) {
   while (true) {
+    await refreshUploadTaskProgress(taskId);
     const response = await apiFetch(`/documents/${documentId}`);
     const state = await response.json();
     if (!response.ok) throw new Error(state.detail || "Could not get document status");
     if (state.status !== "Processing") {
       await refreshDocuments();
+      renderUploadProgress(state.status === "Ready"
+        ? { status: "Success", progress: 100 }
+        : { status: "Error" });
       if (activeDocumentId === documentId) {
         setStatus(state.status);
         uploadMessage.textContent = state.status === "Ready"
           ? "Your document is ready for review."
-          : `Processing failed: ${state.processing_error || "Unknown extraction or embedding error."}`;
+          : "Processing could not finish. Retry this PDF to try again.";
         uploadMessage.classList.toggle("error", state.status === "Error");
       }
       return;
@@ -698,13 +844,13 @@ async function retryDocument(item) {
     const state = await response.json();
     if (!response.ok) throw new Error(state.detail || "Could not retry document processing");
     if (activeDocumentId === item.document_id) setStatus("Processing");
+    renderUploadProgress({ status: "Queued" });
     uploadMessage.textContent = `Retrying processing for ${item.filename}…`;
     await refreshDocuments();
-    await watchDocumentProcessing(item.document_id);
-  } catch (error) {
+    await watchDocumentProcessing(item.document_id, state.task_id);
+  } catch {
     if (button) button.disabled = false;
-    uploadMessage.textContent = error.message;
-    uploadMessage.classList.add("error");
+    setDocumentActionError("Could not restart processing. Please try again.");
   }
 }
 
@@ -718,18 +864,18 @@ async function rebuildDocumentIndex(item) {
     const state = await response.json();
     if (!response.ok) throw new Error(state.detail || "Could not rebuild the search index");
     if (activeDocumentId === item.document_id) setStatus("Processing");
+    renderUploadProgress({ status: "Queued" });
     uploadMessage.textContent = `Rebuilding the search index for ${item.filename}…`;
     await refreshDocuments();
-    await watchDocumentProcessing(item.document_id);
-  } catch (error) {
+    await watchDocumentProcessing(item.document_id, state.task_id);
+  } catch {
     if (button) button.disabled = false;
-    uploadMessage.textContent = error.message;
-    uploadMessage.classList.add("error");
+    setDocumentActionError("Could not rebuild the search index. Please try again.");
   }
 }
 
 async function removeDocument(item) {
-  if (!window.confirm(`Delete “${item.filename}” and its saved clauses and search vectors? This cannot be undone.`)) return;
+  if (!window.confirm(`Delete “${item.filename}” and its review data? This cannot be undone.`)) return;
   try {
     const response = await apiFetch(`/documents/${item.document_id}`, { method: "DELETE" });
     if (!response.ok) {
@@ -757,9 +903,8 @@ async function removeDocument(item) {
     renderDashboard();
     uploadMessage.textContent = `Deleted ${item.filename}.`;
     uploadMessage.classList.remove("error");
-  } catch (error) {
-    uploadMessage.textContent = error.message;
-    uploadMessage.classList.add("error");
+  } catch {
+    setDocumentActionError("Could not delete this document. Please try again.");
   }
 }
 
@@ -776,7 +921,23 @@ compareDocumentB.addEventListener("change", () => {
   comparisonResults.replaceChildren();
 });
 refreshDocumentsButton.addEventListener("click", refreshDocuments);
+dashboardRetryLoad.addEventListener("click", refreshDocuments);
+chooseFileButton.addEventListener("click", () => fileInput.click());
 documentSearch.addEventListener("input", renderDocuments);
+fileInput.addEventListener("change", () => updateUploadSelection(fileInput.files[0] || null));
+pdfDropArea.addEventListener("dragover", event => {
+  event.preventDefault();
+  pdfDropArea.classList.add("is-dragging");
+});
+pdfDropArea.addEventListener("dragleave", event => {
+  if (!pdfDropArea.contains(event.relatedTarget)) pdfDropArea.classList.remove("is-dragging");
+});
+pdfDropArea.addEventListener("drop", event => {
+  event.preventDefault();
+  pdfDropArea.classList.remove("is-dragging");
+  const file = event.dataTransfer.files[0];
+  if (file && updateUploadSelection(file, true)) uploadForm.querySelector("button[type='submit']").focus();
+});
 const pageRoutes = {
   "/": { view: "dashboardPage", title: "Dashboard", dashboard: true },
   "/dashboard": { view: "dashboardPage", title: "Dashboard", dashboard: true },
@@ -794,6 +955,8 @@ function activateCurrentView() {
     window.location.replace("/");
     return false;
   }
+  if (route.dashboard) dashboardUploadSlot.append(uploadPanel);
+  else if (route.view === "documentsPage") documentsUploadSlot.append(uploadPanel);
   document.querySelectorAll(".page-view").forEach(view => {
     view.classList.toggle("active", view.id === route.view);
   });
@@ -1569,27 +1732,30 @@ function renderLatestCitationChips(citations) {
   if (!window.matchMedia("(max-width: 1100px)").matches) selectCitation(citations[0], 0);
 }
 
-async function updateStatus() {
+async function updateStatus(taskId = null) {
   while (activeDocumentId) {
+    await refreshUploadTaskProgress(taskId);
     try {
       const response = await apiFetch(`/documents/${activeDocumentId}`);
       if (!response.ok) throw new Error("Could not get document status");
       const document = await response.json();
       setStatus(document.status);
       if (document.status === "Ready") {
+        renderUploadProgress(taskId ? { status: "Success", progress: 100 } : null);
         uploadMessage.textContent = "Your document is ready for questions.";
         refreshDocuments();
         return;
       }
       if (document.status === "Error") {
-        uploadMessage.textContent = `Processing failed: ${document.processing_error || "Unknown extraction or embedding error."}`;
+        renderUploadProgress({ status: "Error" });
+        uploadMessage.textContent = "Processing could not finish. Retry this PDF to try again.";
         uploadMessage.classList.add("error");
         refreshDocuments();
         return;
       }
-    } catch (error) {
-      uploadMessage.textContent = error.message;
-      uploadMessage.classList.add("error");
+    } catch {
+      renderUploadProgress({ status: "Error" });
+      setDocumentActionError("Could not check document status. Please refresh the library.");
       return;
     }
     await new Promise(resolve => setTimeout(resolve, 1500));
@@ -1626,13 +1792,17 @@ uploadForm.addEventListener("submit", async event => {
   event.preventDefault();
   const file = fileInput.files[0];
   if (!file) return;
-  const button = uploadForm.querySelector("button");
+  const button = uploadForm.querySelector("button[type='submit']");
   button.disabled = true;
+  button.textContent = "Uploading PDF…";
   uploadMessage.classList.remove("error");
   uploadMessage.textContent = "Uploading PDF…";
   try {
     const result = await sendDocumentUpload(file);
     if (!result) return;
+    button.textContent = "Processing…";
+    renderUploadProgress({ status: "Queued" });
+    uploadMessage.textContent = "Your PDF is uploaded. Processing is starting.";
     activeDocumentId = result.document_id;
     saveSetting(DOCUMENT_STORAGE_KEY, activeDocumentId);
     summaryPoints.replaceChildren();
@@ -1647,13 +1817,13 @@ uploadForm.addEventListener("submit", async event => {
     await refreshDocuments();
     conversation.replaceChildren();
     addMessage(`I’m processing “${file.name}”. You can ask questions when it is ready.`, "assistant");
-    await updateStatus();
+    await updateStatus(result.task_id);
     await refreshDocuments();
-  } catch (error) {
-    uploadMessage.textContent = error.message;
-    uploadMessage.classList.add("error");
+  } catch {
+    setDocumentActionError("Could not upload this PDF. Check the file and try again.");
   } finally {
     button.disabled = false;
+    button.textContent = "Upload PDF";
   }
 });
 

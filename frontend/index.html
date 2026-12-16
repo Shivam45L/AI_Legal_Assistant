@@ -50,51 +50,71 @@
         <div id="globalSearchResults" class="global-search-results" role="listbox" aria-label="Documents"></div>
       </dialog>
       <section id="dashboardPage" class="page-view lx-page-view active">
-        <div class="dashboard-greeting lx-hero">
-          <div class="lx-hero-copy"><p class="eyebrow">YOUR WORKSPACE</p><h1 id="dashboardGreeting">Welcome back</h1><p id="dashboardHeroSummary"></p></div>
-          <div class="lx-hero-upload"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg><strong>Add a contract</strong><span>PDF files only</span><a class="lx-hero-upload-button" href="/my-documents">Upload PDF</a></div>
-        </div>
-        <div class="dashboard-stats" aria-label="Document counts">
-          <article class="dashboard-stat lx-stat-card lx-stat-documents"><span class="lx-stat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6"/></svg></span><span class="dashboard-stat-label">Documents</span><strong id="totalDocuments">0</strong></article>
-          <article class="dashboard-stat lx-stat-card lx-stat-ready"><span class="lx-stat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></span><span class="dashboard-stat-label">Ready</span><strong id="readyDocuments">0</strong></article>
-          <article class="dashboard-stat lx-stat-card lx-stat-processing"><span class="lx-stat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><span class="dashboard-stat-label">Processing</span><strong id="processingDocuments">0</strong></article>
-          <article class="dashboard-stat lx-stat-card lx-stat-attention"><span class="lx-stat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.8 20h18.4L12 3zM12 9v5M12 17h.01"/></svg></span><span class="dashboard-stat-label">Needs attention</span><strong id="attentionDocuments">0</strong></article>
-        </div>
-        <section id="dashboardGetStarted" class="panel dashboard-panel lx-get-started hidden" aria-labelledby="getStartedTitle">
-              <div class="dashboard-panel-heading"><div><p class="eyebrow">GET STARTED</p><h3 id="getStartedTitle">Your first review</h3></div></div>
-              <ol class="getting-started-list">
-                <li><span>1</span><a href="/my-documents"><strong>Upload a PDF</strong><small>Add a contract to your workspace</small></a></li>
-                <li><span>2</span><a href="/legal-assistant"><strong>Ask a question</strong><small>Find an answer with citations</small></a></li>
-                <li><span>3</span><a href="/risk-assessment"><strong>Review risks</strong><small>See issues from your perspective</small></a></li>
-              </ol>
-        </section>
-        <div id="dashboardWorkRow" class="dashboard-grid lx-work-row">
-          <section id="continuePanel" class="panel dashboard-panel lx-continue-card hidden" aria-labelledby="continueTitle"></section>
-          <aside id="attentionPanel" class="panel dashboard-panel lx-attention-panel hidden" aria-labelledby="attentionTitle">
-            <div class="dashboard-panel-heading"><div><p class="eyebrow">PROCESSING STATUS</p><h3 id="attentionTitle">Needs attention</h3></div></div>
-            <div id="attentionList" class="dashboard-attention-list"></div>
+        <header class="page-intro lx-page-intro lx-dashboard-intro">
+          <p class="eyebrow">WORKSPACE</p>
+          <div class="lx-dashboard-title"><div><h1>Dashboard</h1><p id="dashboardGreeting" class="lx-dashboard-greeting">Welcome back</p></div><p id="dashboardHeroSummary" class="lx-dashboard-summary"></p></div>
+        </header>
+        <div class="lx-dashboard-layout">
+          <section id="dashboardLoading" class="panel lx-dashboard-loading" aria-label="Loading your documents">
+            <span class="lx-skeleton-line lx-skeleton-heading"></span><span class="lx-skeleton-line"></span><span class="lx-skeleton-line lx-skeleton-short"></span>
+          </section>
+          <section id="dashboardLoadError" class="panel lx-dashboard-load-error hidden" role="alert">
+            <strong>Documents are unavailable right now.</strong><p>Try refreshing your library.</p>
+            <button id="dashboardRetryLoad" class="button button-quiet" type="button">Refresh documents</button>
+          </section>
+          <section id="recentPanel" class="panel dashboard-panel lx-recent-panel hidden" aria-labelledby="recentTitle">
+            <div class="dashboard-panel-heading"><div><p class="eyebrow">YOUR LIBRARY</p><h2 id="recentTitle">Recent documents</h2></div><a class="dashboard-view-all" href="/my-documents">View all</a></div>
+            <div class="lx-table-wrap"><table class="lx-table"><thead><tr><th scope="col">DOCUMENT</th><th scope="col">STATUS</th><th scope="col">UPLOADED</th><th scope="col">ACTION</th></tr></thead><tbody id="recentDocuments"></tbody></table></div>
+          </section>
+          <aside class="lx-dashboard-side">
+            <div id="dashboardUploadSlot"></div>
+            <section id="dashboardGetStarted" class="panel dashboard-panel lx-get-started hidden" aria-labelledby="getStartedTitle">
+              <p class="eyebrow">GET STARTED</p><h2 id="getStartedTitle">Your workspace is ready</h2>
+              <p class="lx-empty-copy">Upload a PDF to begin reviewing its clauses and asking questions.</p>
+              <a class="button button-primary" href="#uploadPanel">Upload a PDF</a>
+            </section>
+            <div id="dashboardWorkRow" class="lx-dashboard-review hidden">
+              <section id="continuePanel" class="panel dashboard-panel lx-continue-card hidden" aria-labelledby="continueTitle"></section>
+              <section id="attentionPanel" class="panel dashboard-panel lx-attention-panel hidden" aria-labelledby="attentionTitle">
+                <div class="dashboard-panel-heading"><div><p class="eyebrow">PROCESSING STATUS</p><h2 id="attentionTitle">Document status</h2></div></div>
+                <div id="attentionList" class="dashboard-attention-list"></div>
+              </section>
+            </div>
           </aside>
         </div>
-        <section id="recentPanel" class="panel dashboard-panel lx-recent-panel hidden" aria-labelledby="recentTitle">
-          <div class="dashboard-panel-heading"><div><p class="eyebrow">YOUR LIBRARY</p><h3 id="recentTitle">Recent documents</h3></div><a class="dashboard-view-all" href="/my-documents">View all</a></div>
-          <div class="lx-table-wrap"><table class="lx-table"><thead><tr><th scope="col">DOCUMENT</th><th scope="col">STATUS</th><th scope="col">UPLOADED</th><th scope="col">ACTION</th></tr></thead><tbody id="recentDocuments"></tbody></table></div>
-        </section>
+        <div class="lx-visually-hidden" aria-hidden="true"><span id="totalDocuments">0</span><span id="readyDocuments">0</span><span id="processingDocuments">0</span><span id="attentionDocuments">0</span></div>
       </section>
 
       <section id="documentsPage" class="page-view lx-page-view">
-        <div class="page-intro lx-page-intro"><p class="eyebrow">LIBRARY</p><h1>My documents</h1><p>Upload a PDF or select a ready document to use in the review tools.</p></div>
-        <div class="documents-layout">
-          <article class="panel document-list-panel">
-            <div class="panel-heading"><div><h2>Document library</h2><p class="panel-subtitle">Documents in this workspace</p></div><button id="refreshDocumentsButton" class="button button-quiet" type="button" aria-label="Refresh document list">Refresh <span aria-hidden="true">↻</span></button></div>
-            <div class="document-toolbar"><label class="search-box"><span aria-hidden="true">⌕</span><input id="documentSearch" type="search" placeholder="Search by file name…" aria-label="Search documents"></label><span id="documentCountLabel" class="count-label">0 files</span></div>
-            <div id="documentsList" class="documents-list"><div class="empty-state"><span class="empty-icon">▤</span><strong>No documents yet</strong><p>Upload a PDF to begin your review.</p></div></div>
-            <p id="uploadMessage" class="message" role="status"></p>
+        <header class="page-intro lx-page-intro lx-documents-intro">
+          <div><p class="eyebrow">LIBRARY</p><h1>My Documents</h1><p>Manage uploaded PDFs and choose one to review.</p></div>
+          <div class="lx-document-header-actions"><a class="button button-primary" href="#uploadPanel">Upload PDF</a><button id="refreshDocumentsButton" class="button button-quiet" type="button" aria-label="Refresh document list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.9-4M4 4v4h4M4 13a8 8 0 0 0 14.9 4M20 20v-4h-4"/></svg>Refresh</button></div>
+        </header>
+        <div class="lx-documents-layout">
+          <article class="panel document-list-panel lx-document-list-panel">
+            <div class="panel-heading"><div><h2>Document library</h2><p class="panel-subtitle">Files in your workspace</p></div><span id="documentCountLabel" class="count-label">0 files</span></div>
+            <div class="document-toolbar"><label class="search-box"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg><input id="documentSearch" type="search" placeholder="Search document names…" aria-label="Search documents"></label></div>
+            <div id="documentsList" class="documents-list" role="list" aria-label="Documents">
+              <div class="lx-loading-list" aria-label="Loading documents"><span class="lx-skeleton-line"></span><span class="lx-skeleton-line"></span><span class="lx-skeleton-line"></span></div>
+            </div>
           </article>
-          <article class="panel upload-panel">
-            <div><p class="eyebrow">ADD A CONTRACT</p><h2>Upload document</h2><p class="panel-subtitle">PDF text and image content are extracted during processing.</p></div>
-            <form id="uploadForm" class="upload-box"><label class="file-pick" for="pdfFile"><span class="upload-icon">↑</span><strong>Choose a PDF</strong><span>Browse files from your computer</span></label><input id="pdfFile" type="file" accept="application/pdf,.pdf" hidden required><button class="button button-primary full-width" type="submit">Upload and process</button></form>
-            <div class="upload-footnote"><span>PDF</span><p>Processing status updates in your document list.</p></div>
-          </article>
+          <aside class="lx-documents-side"><div id="documentsUploadSlot">
+            <article id="uploadPanel" class="panel upload-panel lx-upload-panel" aria-labelledby="uploadPanelTitle">
+              <div><p class="eyebrow">ADD A CONTRACT</p><h2 id="uploadPanelTitle">Upload a PDF</h2><p class="panel-subtitle">PDF text and image content are extracted during processing.</p></div>
+              <form id="uploadForm" class="upload-box">
+                <label id="pdfDropArea" class="file-pick lx-drop-area" for="pdfFile"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg><strong id="uploadFileName">Drop a PDF here</strong><span id="uploadFileHint">or choose a file from your device</span></label>
+                <button id="chooseFileButton" class="button button-quiet full-width" type="button">Choose a PDF</button>
+                <input id="pdfFile" type="file" accept="application/pdf,.pdf" hidden required>
+                <button class="button button-primary full-width" type="submit">Upload PDF</button>
+              </form>
+              <div id="uploadProgressPanel" class="lx-upload-progress" role="status" aria-live="polite" hidden>
+                <div><span id="uploadProgressLabel">Processing your PDF</span><strong id="uploadProgressPercent"></strong></div>
+                <progress id="uploadProgress" max="100"></progress>
+              </div>
+              <p id="uploadMessage" class="message lx-upload-message" role="status" aria-live="polite"></p>
+              <div class="upload-footnote"><span>PDF</span><p>Processing status appears in your document list.</p></div>
+            </article>
+          </div></aside>
         </div>
       </section>
 
