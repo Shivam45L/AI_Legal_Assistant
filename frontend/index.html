@@ -131,8 +131,12 @@
 
       <section id="assistantPage" class="page-view lx-page-view">
         <div class="page-intro lx-page-intro"><p class="eyebrow">ASK YOUR CONTRACT</p><h1>Legal assistant</h1><p>Every answer cites the exact page, so you can check each claim in the source.</p></div>
-        <div class="lx-assistant-layout">
-          <article class="panel assistant-panel lx-chat-card">
+        <div id="assistantViewTabs" class="lx-assistant-tabs" role="tablist" aria-label="Legal assistant view">
+          <button id="chatViewTab" class="lx-assistant-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="chatPanel">Chat</button>
+          <button id="sourceViewTab" class="lx-assistant-tab" type="button" role="tab" aria-selected="false" aria-controls="sourcePanel" tabindex="-1">Source</button>
+        </div>
+        <div id="assistantLayout" class="lx-assistant-layout" data-active-panel="chat">
+          <article id="chatPanel" class="panel assistant-panel lx-chat-card" role="tabpanel" aria-labelledby="chatViewTab" tabindex="0">
             <div class="lx-chat-heading"><span class="lx-chat-heading-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg></span><div><h2>Ask about this document</h2><p>Answers are grounded in your selected PDF.</p></div></div>
             <div id="conversation" class="conversation lx-conversation"><div class="welcome-card lx-welcome-card"><span class="welcome-mark lx-welcome-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg></span><h3>Start with a question</h3><p>Ask about a payment term, termination right, or another point in the selected PDF.</p></div></div>
             <div class="lx-prompt-row" aria-label="Suggested questions">
@@ -144,7 +148,7 @@
             <form id="questionForm" class="question-form lx-composer"><textarea id="question" rows="1" placeholder="Ask a question about this document…" aria-label="Your question" required></textarea><button id="askButton" class="send-button lx-send-button" type="submit" aria-label="Send question" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></form>
             <p class="footnote lx-composer-help">Enter to send · Shift+Enter for a new line</p>
           </article>
-          <aside class="panel lx-source-card" aria-label="Citation source viewer">
+          <aside id="sourcePanel" class="panel lx-source-card" role="tabpanel" aria-labelledby="sourceViewTab" tabindex="0" aria-label="Citation source viewer">
             <div class="lx-source-header"><div><p class="eyebrow">DOCUMENT SOURCE</p><h2>Source</h2></div><div class="lx-source-tools"><button id="previousCitation" class="lx-icon-button" type="button" aria-label="Previous citation" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><button id="nextCitation" class="lx-icon-button" type="button" aria-label="Next citation" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button><button id="openCitationTab" class="lx-icon-button" type="button" aria-label="Open source in new tab" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6m-11 5L20 4M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/></svg></button></div></div>
             <div id="sourceCitationChips" class="lx-source-citations" aria-label="Answer citations"></div>
             <div id="sourceEmptyState" class="lx-source-empty">Ask a question to see its source here.</div>

@@ -20,6 +20,9 @@ const sourceEmptyState = document.querySelector("#sourceEmptyState");
 const sourceFrameWrap = document.querySelector("#sourceFrameWrap");
 const sourceFrame = document.querySelector("#sourceFrame");
 const sourceSnippet = document.querySelector("#sourceSnippet");
+const assistantLayout = document.querySelector("#assistantLayout");
+const chatViewTab = document.querySelector("#chatViewTab");
+const sourceViewTab = document.querySelector("#sourceViewTab");
 const previousCitationButton = document.querySelector("#previousCitation");
 const nextCitationButton = document.querySelector("#nextCitation");
 const openCitationTabButton = document.querySelector("#openCitationTab");
@@ -90,6 +93,9 @@ let documentListLoadFailed = false;
 let currentCitations = [];
 let currentCitationIndex = -1;
 let sourceBlobUrl = null;
+let sourceBlobDocumentId = null;
+let sourceBlobPageNumber = null;
+let sourcePageRequestId = 0;
 const DOCUMENT_STORAGE_KEY = "lexai.activeDocumentId";
 
 function readSetting(key) {
@@ -777,6 +783,7 @@ function renderDocuments() {
 }
 
 function selectDocument(item) {
+  const selectedDocumentChanged = activeDocumentId !== item.document_id;
   activeDocumentId = item.document_id;
   renderUploadProgress(null);
   saveSetting(DOCUMENT_STORAGE_KEY, activeDocumentId);
@@ -788,7 +795,7 @@ function selectDocument(item) {
   issueFlags.replaceChildren();
   extractedValues.textContent = "No values extracted yet.";
   issueStatus.textContent = "Choose Client or Vendor, then review risks.";
-  clearAssistantSource();
+  clearAssistantSource(selectedDocumentChanged);
   conversation.replaceChildren();
   addMessage(`“${item.filename}” is selected. Ask a question or choose a review tool.`, "assistant");
   uploadMessage.textContent = item.status === "Ready" ? "Ready for review." :
@@ -889,7 +896,7 @@ async function removeDocument(item) {
       documentName.textContent = "No document selected";
       documentStatus.textContent = "Select a document";
       activeDocumentContext.classList.add("hidden");
-      clearAssistantSource();
+      clearAssistantSource(true);
       updateAssistantAvailability();
       summarizeButton.disabled = true;
       analyzeIssuesButton.disabled = true;
@@ -1037,6 +1044,10 @@ async function initializePage() {
       activeDocumentContext.classList.add("hidden");
     }
     await restoreCurrentPageData();
+  }
+  if (window.location.pathname.replace(/\/+$/, "") === "/legal-assistant") {
+    if (activeDocumentId) await loadAssistantSourcePage(1);
+    else showSourceMessage("Select a document to view its source.");
   }
   renderDashboard();
 }
@@ -1640,54 +1651,106 @@ function buildAnswerSources(answer, citations) {
   return sourceRow;
 }
 
-function clearAssistantSource() {
+function clearAssistantSource(releasePdf = false) {
   currentCitations = [];
   currentCitationIndex = -1;
   sourceCitationChips.replaceChildren();
   sourceSnippet.hidden = true;
   sourceSnippet.textContent = "";
-  sourceFrame.hidden = true;
-  sourceFrame.removeAttribute("src");
-  sourceFrameWrap.hidden = true;
-  sourceEmptyState.hidden = false;
-  sourceEmptyState.textContent = "Ask a question to see its source here.";
+  if (releasePdf) {
+    sourcePageRequestId += 1;
+    if (sourceBlobUrl) URL.revokeObjectURL(sourceBlobUrl);
+    sourceBlobUrl = null;
+    sourceBlobDocumentId = null;
+    sourceBlobPageNumber = null;
+    sourceFrame.removeAttribute("src");
+    sourceFrame.hidden = true;
+    sourceFrameWrap.hidden = true;
+  }
+  showSourceMessage(activeDocumentId ? "Select a citation to view its page." : "Select a document to view its source.");
   previousCitationButton.disabled = true;
   nextCitationButton.disabled = true;
   openCitationTabButton.disabled = true;
-  if (sourceBlobUrl) URL.revokeObjectURL(sourceBlobUrl);
-  sourceBlobUrl = null;
 }
 
-async function selectCitation(citation, index) {
-  if (window.matchMedia("(max-width: 1100px)").matches) {
-    await openPdfPage(citation.page_url, citation.page_number, sourceCitationChips);
+function showSourceMessage(message) {
+  sourceEmptyState.textContent = message;
+  sourceEmptyState.hidden = false;
+  sourceFrameWrap.hidden = true;
+  sourceFrame.hidden = true;
+}
+
+function setAssistantTab(tabName) {
+  const showSource = tabName === "source";
+  assistantLayout.dataset.activePanel = showSource ? "source" : "chat";
+  chatViewTab.classList.toggle("is-active", !showSource);
+  sourceViewTab.classList.toggle("is-active", showSource);
+  chatViewTab.setAttribute("aria-selected", String(!showSource));
+  sourceViewTab.setAttribute("aria-selected", String(showSource));
+  chatViewTab.tabIndex = showSource ? -1 : 0;
+  sourceViewTab.tabIndex = showSource ? 0 : -1;
+}
+
+function showAssistantSourceView() {
+  setAssistantTab("source");
+  const citation = currentCitations[currentCitationIndex];
+  if (activeDocumentId) loadAssistantSourcePage(citation?.page_number || sourceBlobPageNumber || 1, citation?.snippet || "");
+}
+
+async function loadAssistantSourcePage(pageNumber, snippet = "") {
+  const page = Number.parseInt(pageNumber, 10);
+  if (!activeDocumentId || !Number.isInteger(page) || page < 1) {
+    showSourceMessage("Select a document to view its source.");
     return;
   }
-  currentCitationIndex = index;
-  setCitationButtonsSelected(sourceCitationChips, index);
-  const answerLists = conversation.querySelectorAll(".lx-answer-citation-list");
-  if (answerLists.length) setCitationButtonsSelected(answerLists[answerLists.length - 1], index);
-  try {
-    const response = await apiFetch(pageOnlyUrl(citation.page_url, citation.page_number));
-    if (!response.ok) throw new Error("Could not load the cited page.");
-    const nextBlobUrl = URL.createObjectURL(await response.blob());
-    if (sourceBlobUrl) URL.revokeObjectURL(sourceBlobUrl);
-    sourceBlobUrl = nextBlobUrl;
+  if (sourceBlobUrl && sourceBlobDocumentId === activeDocumentId && sourceBlobPageNumber === page) {
     sourceFrame.src = `${sourceBlobUrl}#page=1`;
     sourceFrameWrap.hidden = false;
     sourceFrame.hidden = false;
     sourceEmptyState.hidden = true;
-    sourceSnippet.textContent = `Cited passage: “${citation.snippet || ""}”`;
-    sourceSnippet.hidden = false;
-    previousCitationButton.disabled = index <= 0;
-    nextCitationButton.disabled = index >= currentCitations.length - 1;
-    openCitationTabButton.disabled = false;
-  } catch (error) {
-    sourceEmptyState.textContent = error.message;
-    sourceEmptyState.hidden = false;
-    sourceFrameWrap.hidden = true;
-    sourceFrame.hidden = true;
+    sourceSnippet.textContent = snippet ? `Cited passage: “${snippet}”` : "";
+    sourceSnippet.hidden = !snippet;
+    openCitationTabButton.disabled = currentCitationIndex < 0;
+    return;
   }
+
+  const requestId = ++sourcePageRequestId;
+  showSourceMessage("Loading source page…");
+  sourceSnippet.hidden = true;
+  try {
+    const response = await apiFetch(`/documents/${encodeURIComponent(activeDocumentId)}/pages/${page}`);
+    if (!response.ok) throw new Error("Could not load this PDF page.");
+    const nextBlobUrl = URL.createObjectURL(await response.blob());
+    if (requestId !== sourcePageRequestId || activeDocumentId == null) {
+      URL.revokeObjectURL(nextBlobUrl);
+      return;
+    }
+    if (sourceBlobUrl) URL.revokeObjectURL(sourceBlobUrl);
+    sourceBlobUrl = nextBlobUrl;
+    sourceBlobDocumentId = activeDocumentId;
+    sourceBlobPageNumber = page;
+    sourceFrame.src = `${sourceBlobUrl}#page=1`;
+    sourceFrameWrap.hidden = false;
+    sourceFrame.hidden = false;
+    sourceEmptyState.hidden = true;
+    sourceSnippet.textContent = snippet ? `Cited passage: “${snippet}”` : "";
+    sourceSnippet.hidden = !snippet;
+    openCitationTabButton.disabled = currentCitationIndex < 0;
+  } catch {
+    if (requestId === sourcePageRequestId) showSourceMessage("Could not load this PDF page. Select a citation to try again.");
+  }
+}
+
+async function selectCitation(citation, index, switchToSource = true) {
+  currentCitationIndex = index;
+  setCitationButtonsSelected(sourceCitationChips, index);
+  const answerLists = conversation.querySelectorAll(".lx-answer-citation-list");
+  if (answerLists.length) setCitationButtonsSelected(answerLists[answerLists.length - 1], index);
+  previousCitationButton.disabled = index <= 0;
+  nextCitationButton.disabled = index >= currentCitations.length - 1;
+  openCitationTabButton.disabled = true;
+  if (switchToSource && window.matchMedia("(max-width: 1100px)").matches) setAssistantTab("source");
+  await loadAssistantSourcePage(citation.page_number, citation.snippet || "");
 }
 
 function showSearchingMessage() {
@@ -1729,7 +1792,7 @@ function renderLatestCitationChips(citations) {
     return;
   }
   sourceEmptyState.textContent = "Select a citation to view its page.";
-  if (!window.matchMedia("(max-width: 1100px)").matches) selectCitation(citations[0], 0);
+  selectCitation(citations[0], 0, false);
 }
 
 async function updateStatus(taskId = null) {
@@ -1810,7 +1873,7 @@ uploadForm.addEventListener("submit", async event => {
     issueFlags.replaceChildren();
     issueStatus.textContent = "Choose Client or Vendor after the PDF is ready.";
     extractedValues.textContent = "No values extracted yet.";
-    clearAssistantSource();
+    clearAssistantSource(true);
     documentName.textContent = file.name;
     activeDocumentContext.classList.remove("hidden");
     setStatus(result.status);
@@ -1871,6 +1934,17 @@ document.querySelectorAll(".lx-prompt-chip").forEach(button => {
   });
 });
 
+chatViewTab.addEventListener("click", () => setAssistantTab("chat"));
+sourceViewTab.addEventListener("click", showAssistantSourceView);
+document.querySelector("#assistantViewTabs").addEventListener("keydown", event => {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  const nextTab = event.key === "Home" || event.key === "ArrowLeft" ? chatViewTab : sourceViewTab;
+  nextTab.focus();
+  if (nextTab === chatViewTab) setAssistantTab("chat");
+  else showAssistantSourceView();
+});
+
 questionInput.addEventListener("keydown", event => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !event.nativeEvent?.isComposing) {
     event.preventDefault();
@@ -1885,8 +1959,9 @@ nextCitationButton.addEventListener("click", () => {
   if (currentCitationIndex < currentCitations.length - 1) selectCitation(currentCitations[currentCitationIndex + 1], currentCitationIndex + 1);
 });
 openCitationTabButton.addEventListener("click", () => {
-  if (currentCitations[currentCitationIndex]) {
-    openPdfPage(currentCitations[currentCitationIndex].page_url, currentCitations[currentCitationIndex].page_number, sourceCitationChips);
+  const citation = currentCitations[currentCitationIndex];
+  if (activeDocumentId && citation) {
+    window.open(`/documents/${encodeURIComponent(activeDocumentId)}/pages/${citation.page_number}`, "_blank", "noopener");
   }
 });
 

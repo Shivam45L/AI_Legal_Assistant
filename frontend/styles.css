@@ -329,9 +329,10 @@ h1, .auth-story h1 { margin: 5px 0 8px; font-family: var(--serif); font-size: cl
 .message-row.user { justify-content: flex-end; }
 .bubble { max-width: min(82%, 720px); padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow-wrap: anywhere; }
 .message-row.user .bubble { border-color: var(--green); background: var(--green); color: #fff; }
-.lx-assistant-layout { display: flex; flex-wrap: wrap; align-items: stretch; gap: 18px; }
-.lx-chat-card { display: flex; min-width: 0; min-height: 580px; flex: 1 1 510px; flex-direction: column; gap: 14px; }
-.lx-source-card { display: flex; min-width: 0; min-height: 580px; flex: 1 1 390px; flex-direction: column; gap: 12px; }
+.lx-assistant-tabs { display: none; }
+.lx-assistant-layout { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr); align-items: stretch; gap: 18px; }
+.lx-chat-card { display: flex; min-width: 0; min-height: 620px; flex-direction: column; gap: 14px; }
+.lx-source-card { display: flex; min-width: 0; min-height: 620px; flex-direction: column; gap: 12px; }
 .lx-chat-heading, .lx-source-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .lx-chat-heading h2, .lx-source-header h2 { margin: 0; font-family: var(--serif); font-size: 23px; font-weight: 500; }
 .lx-chat-heading p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
@@ -358,6 +359,17 @@ h1, .auth-story h1 { margin: 5px 0 8px; font-family: var(--serif); font-size: cl
 .lx-icon-button { display: inline-grid; width: 36px; height: 36px; place-items: center; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); cursor: pointer; }
 .lx-icon-button:disabled { opacity: .45; }
 .lx-diff-added, .lx-diff-removed { border-radius: 2px; }
+
+@media (max-width: 1100px) {
+  .lx-assistant-tabs { display: flex; gap: 8px; margin: 0 0 12px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+  .lx-assistant-tab { min-height: 40px; flex: 1; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; font-size: 14px; font-weight: 600; }
+  .lx-assistant-tab.is-active { background: var(--green-soft); color: var(--green-dark); }
+  .lx-assistant-tab:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+  .lx-assistant-layout { display: block; }
+  .lx-chat-card, .lx-source-card { display: none; min-height: 580px; }
+  .lx-assistant-layout[data-active-panel="chat"] .lx-chat-card,
+  .lx-assistant-layout[data-active-panel="source"] .lx-source-card { display: flex; }
+}
 
 @media (max-width: 1050px) {
   :root { --sidebar-width: 224px; }
@@ -404,7 +416,7 @@ h1, .auth-story h1 { margin: 5px 0 8px; font-family: var(--serif); font-size: cl
   .comparison-controls { grid-template-columns: minmax(0, 1fr) 42px minmax(0, 1fr); }
   .comparison-controls .lx-compare-button { grid-column: 1 / -1; }
   .lx-version-grid { grid-template-columns: 1fr; }
-  .lx-chat-card, .lx-source-card { min-height: 440px; flex-basis: 100%; }
+  .lx-chat-card, .lx-source-card { min-height: 440px; }
   .conversation { max-height: 44vh; }
   .lx-action-tiles { grid-template-columns: 1fr; }
   .auth-shell { display: block; }
