@@ -920,12 +920,18 @@ compareDocumentB.addEventListener("change", updateCompareButton);
 compareDocumentA.addEventListener("change", () => {
   saveSetting("lexai.compareDocumentA", compareDocumentA.value);
   removeSetting("lexai.activeComparisonId");
+  activeComparisonId = null;
+  currentComparisonState = null;
   comparisonResults.replaceChildren();
+  comparisonStatus.textContent = "Choose two Ready documents to compare.";
 });
 compareDocumentB.addEventListener("change", () => {
   saveSetting("lexai.compareDocumentB", compareDocumentB.value);
   removeSetting("lexai.activeComparisonId");
+  activeComparisonId = null;
+  currentComparisonState = null;
   comparisonResults.replaceChildren();
+  comparisonStatus.textContent = "Choose two Ready documents to compare.";
 });
 refreshDocumentsButton.addEventListener("click", refreshDocuments);
 dashboardRetryLoad.addEventListener("click", refreshDocuments);
@@ -1019,6 +1025,7 @@ document.addEventListener("keydown", event => {
 
 async function initializePage() {
   perspectiveInput.value = readSetting("lexai.perspective") || "";
+  syncPerspectiveToggle();
   updateAssistantAvailability();
   if (!activateCurrentView()) return;
   await loadDashboardGreeting();
@@ -1065,10 +1072,10 @@ async function restoreCurrentPageData() {
       } else if (state.status === "Processing") {
         await pollSummary();
       } else if (state.status === "Error") {
-        summaryStatus.textContent = state.error || "Summary failed.";
+        summaryStatus.textContent = "The summary could not be completed. Please try again.";
       }
-    } catch (error) {
-      summaryStatus.textContent = error.message;
+    } catch {
+      summaryStatus.textContent = "We couldn’t load this summary. Try again shortly.";
     }
   }
 
@@ -1083,10 +1090,10 @@ async function restoreCurrentPageData() {
       } else if (state.status === "Processing") {
         await pollIssueAnalysis();
       } else if (state.status === "Error") {
-        issueStatus.textContent = state.error || "Issue analysis failed.";
+        issueStatus.textContent = "The risk review could not be completed. Please try again.";
       }
-    } catch (error) {
-      issueStatus.textContent = error.message;
+    } catch {
+      issueStatus.textContent = "We couldn’t load these findings. Choose a perspective and try again.";
     }
   }
 
@@ -1105,10 +1112,10 @@ async function restoreCurrentPageData() {
       } else if (state.status === "Processing") {
         await pollComparison(comparisonId);
       } else if (state.status === "Error") {
-        comparisonStatus.textContent = state.error || "Comparison failed.";
+        comparisonStatus.textContent = "The comparison could not be completed. Please try again.";
       }
-    } catch (error) {
-      comparisonStatus.textContent = error.message;
+    } catch {
+      comparisonStatus.textContent = "We couldn’t load this comparison. Try again shortly.";
     }
   }
 }
@@ -1117,6 +1124,23 @@ function renderComparison(state) {
   currentComparisonState = state;
   comparisonResults.replaceChildren();
   const results = state.results || [];
+  const documentA = knownDocuments.find(item => item.document_id === state.document_a_id);
+  const documentB = knownDocuments.find(item => item.document_id === state.document_b_id);
+  if (documentA && documentB) {
+    const pair = document.createElement("div");
+    pair.className = "lx-comparison-pair";
+    for (const [label, item] of [["VERSION A", documentA], ["VERSION B", documentB]]) {
+      const side = document.createElement("div");
+      side.className = "lx-comparison-document";
+      const sideLabel = document.createElement("span");
+      sideLabel.textContent = label;
+      const filename = document.createElement("strong");
+      filename.textContent = item.filename;
+      side.append(sideLabel, filename);
+      pair.append(side);
+    }
+    comparisonResults.append(pair);
+  }
   const counts = { all: results.length, changed: 0, added: 0, removed: 0, unchanged: 0 };
   for (const result of results) {
     const status = String(result.status || "changed").toLowerCase();
@@ -1362,7 +1386,7 @@ async function pollComparison(comparisonId) {
       renderComparison(state);
       return;
     }
-    if (state.status === "Error") throw new Error(state.error || "Comparison failed");
+    if (state.status === "Error") throw new Error("Comparison failed");
     comparisonStatus.textContent = "Comparing matched clauses…";
     await new Promise(resolve => setTimeout(resolve, 1500));
   }
@@ -1393,8 +1417,8 @@ compareButton.addEventListener("click", async () => {
     } else {
       await pollComparison(activeComparisonId);
     }
-  } catch (error) {
-    comparisonStatus.textContent = error.message;
+  } catch {
+    comparisonStatus.textContent = "The comparison could not start or finish. Check the selected documents and try again.";
   } finally {
     updateCompareButton();
   }
@@ -1402,34 +1426,62 @@ compareButton.addEventListener("click", async () => {
 
 function renderIssueAnalysis(state) {
   issueFlags.replaceChildren();
-  for (const flag of state.flags || []) {
+  const flags = Array.isArray(state.flags) ? state.flags : [];
+  if (!flags.length) {
+    const empty = document.createElement("p");
+    empty.className = "lx-review-empty";
+    empty.textContent = "No issues were flagged for this perspective.";
+    issueFlags.append(empty);
+  }
+  for (const flag of flags) {
     const card = document.createElement("article");
-    card.className = "issue-flag";
+    card.className = `issue-flag lx-finding-card lx-finding-${String(flag.severity || "unknown").toLowerCase()}`;
     const heading = document.createElement("div");
-    heading.className = "issue-flag-heading";
-    const title = document.createElement("strong");
-    title.textContent = flag.title;
+    heading.className = "issue-flag-heading lx-finding-heading";
+    const title = document.createElement("h3");
+    title.className = "lx-finding-title";
+    title.textContent = flag.title || "Review finding";
+    const metadata = document.createElement("div");
+    metadata.className = "lx-finding-metadata";
+    if (flag.category) {
+      const category = document.createElement("span");
+      category.className = "lx-finding-category";
+      category.textContent = flag.category;
+      metadata.append(category);
+    }
     const severity = document.createElement("span");
     const severityKey = String(flag.severity || "").trim().toLowerCase();
     const severityLabels = {
-      high: { label: "▲ High", className: "high" },
-      medium: { label: "◆ Medium", className: "medium" },
-      low: { label: "● Low", className: "low" },
+      high: { label: "High", className: "high" },
+      medium: { label: "Medium", className: "medium" },
+      low: { label: "Low", className: "low" },
     };
-    const severityDisplay = severityLabels[severityKey] || { label: "• Review", className: "unknown" };
-    severity.className = `severity severity-${severityDisplay.className}`;
+    const severityDisplay = severityLabels[severityKey] || { label: "Review", className: "unknown" };
+    severity.className = `severity severity-${severityDisplay.className} lx-severity-label`;
     severity.textContent = severityDisplay.label;
-    heading.append(title, severity);
+    metadata.append(severity);
+    heading.append(title, metadata);
     const description = document.createElement("p");
-    description.textContent = flag.description;
-    const evidence = document.createElement("blockquote");
-    evidence.textContent = flag.evidence;
-    card.append(heading, description, evidence);
-    for (const ref of flag.references || []) {
+    description.className = "lx-finding-description";
+    description.textContent = flag.description || "";
+    card.append(heading);
+    if (description.textContent) card.append(description);
+    if (flag.evidence) {
+      const evidence = document.createElement("blockquote");
+      evidence.className = "lx-finding-evidence";
+      const label = document.createElement("span");
+      label.textContent = "Evidence";
+      const quote = document.createElement("p");
+      quote.textContent = flag.evidence;
+      evidence.append(label, quote);
+      card.append(evidence);
+    }
+    const references = Array.isArray(flag.references) ? flag.references : [];
+    for (const ref of references) {
       const link = document.createElement("a");
-      link.className = "page-link issue-page-link";
+      link.className = "page-link issue-page-link lx-finding-page";
       link.href = ref.page_url;
-      link.textContent = `Open page ${ref.page_number}`;
+      link.textContent = `Open source · page ${ref.page_number}`;
       link.addEventListener("click", event => {
         event.preventDefault();
         openPdfPage(ref.page_url, ref.page_number, card);
@@ -1450,7 +1502,7 @@ async function pollIssueAnalysis() {
     if (!response.ok) throw new Error(state.detail || "Could not read issue analysis status");
     issueStatus.textContent = state.status === "Processing" ? "Reviewing clauses…" :
       state.status === "Ready" ? `${state.flags.length} issue(s) found for the ${perspective} perspective.` :
-      state.status === "Error" ? `Issue analysis failed: ${state.error || "unknown error"}` : "Preparing issue analysis…";
+      state.status === "Error" ? "The risk review could not be completed. Please try again." : "Preparing issue analysis…";
     if (state.status === "Ready") {
       renderIssueAnalysis(state);
       return;
@@ -1460,7 +1512,23 @@ async function pollIssueAnalysis() {
   }
 }
 
+function syncPerspectiveToggle() {
+  document.querySelectorAll(".lx-perspective-option").forEach(button => {
+    const selected = button.dataset.perspective === perspectiveInput.value;
+    button.setAttribute("aria-pressed", String(selected));
+    button.classList.toggle("is-selected", selected);
+  });
+}
+
+document.querySelectorAll(".lx-perspective-option").forEach(button => {
+  button.addEventListener("click", () => {
+    perspectiveInput.value = button.dataset.perspective;
+    perspectiveInput.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+});
+
 perspectiveInput.addEventListener("change", () => {
+  syncPerspectiveToggle();
   saveSetting("lexai.perspective", perspectiveInput.value);
   issueFlags.replaceChildren();
   extractedValues.textContent = "No values extracted yet.";
@@ -1488,8 +1556,8 @@ analyzeIssuesButton.addEventListener("click", async () => {
     } else {
       await pollIssueAnalysis();
     }
-  } catch (error) {
-    issueStatus.textContent = error.message;
+  } catch {
+    issueStatus.textContent = "The risk review could not start or finish. Please try again.";
   } finally {
     analyzeIssuesButton.disabled = !ready || !perspectiveInput.value;
   }
@@ -1515,26 +1583,41 @@ function pageOnlyUrl(path, page) {
 
 function renderSummary(points) {
   summaryPoints.replaceChildren();
-  for (const point of points) {
+  if (!Array.isArray(points) || !points.length) {
+    const empty = document.createElement("p");
+    empty.className = "lx-summary-empty";
+    empty.textContent = "No clauses were available to summarize.";
+    summaryPoints.append(empty);
+    return;
+  }
+  for (const [index, point] of points.entries()) {
     const item = document.createElement("article");
-    item.className = "summary-point";
+    item.className = "summary-point lx-summary-point";
+    const number = document.createElement("span");
+    number.className = "lx-summary-number";
+    number.textContent = String(index + 1).padStart(2, "0");
+    const content = document.createElement("div");
+    content.className = "lx-summary-content";
     const text = document.createElement("p");
-    text.textContent = point.text;
-    item.append(text);
+    text.className = "lx-summary-text";
+    text.textContent = point.text || "";
+    content.append(text);
     const refs = document.createElement("div");
-    refs.className = "summary-refs";
-    for (const ref of point.clause_refs || []) {
+    refs.className = "summary-refs lx-summary-refs";
+    for (const ref of (Array.isArray(point.clause_refs) ? point.clause_refs : [])) {
       const link = document.createElement("a");
-      link.className = "page-link";
+      link.className = "page-link lx-summary-ref";
       link.href = ref.page_url;
-      link.textContent = `${ref.clause_type} · page ${ref.page_number}`;
+      link.textContent = `${ref.clause_type || "Clause"} · page ${ref.page_number}`;
+      link.setAttribute("aria-label", `Open ${ref.clause_type || "clause"}, page ${ref.page_number}`);
       link.addEventListener("click", event => {
         event.preventDefault();
         openPdfPage(ref.page_url, ref.page_number, item);
       });
       refs.append(link);
     }
-    item.append(refs);
+    content.append(refs);
+    item.append(number, content);
     summaryPoints.append(item);
   }
 }
@@ -1546,7 +1629,7 @@ async function pollSummary() {
     if (!response.ok) throw new Error(state.detail || "Could not read summary status");
     summaryStatus.textContent = state.status === "Processing" ? "Summarizing clauses…" :
       state.status === "Ready" ? (state.points.length ? "Summary ready" : "No clauses were extracted.") :
-      state.status === "Error" ? `Summary failed: ${state.error || "unknown error"}` : "Preparing summary…";
+      state.status === "Error" ? "The summary could not be completed. Please try again." : "Preparing summary…";
     if (state.status === "Ready") {
       renderSummary(state.points);
       return;
@@ -1571,8 +1654,8 @@ summarizeButton.addEventListener("click", async () => {
     } else {
       await pollSummary();
     }
-  } catch (error) {
-    summaryStatus.textContent = error.message;
+  } catch {
+    summaryStatus.textContent = "The summary could not start or finish. Please try again shortly.";
   } finally {
     summarizeButton.disabled = !ready;
   }

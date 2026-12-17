@@ -119,13 +119,14 @@
       </section>
 
       <section id="analysisPage" class="page-view lx-page-view">
-        <div class="page-intro lx-page-intro"><p class="eyebrow">DOCUMENT ANALYSIS</p><h1>Clause summary</h1><p>Create a cited overview from all clauses stored for the selected document.</p></div>
-        <article id="summary" class="panel feature-panel">
-          <div class="feature-heading"><span class="feature-icon icon-lilac">≡</span><div><p class="eyebrow">MAP · REDUCE</p><h3>Summarize all clauses</h3></div></div>
-          <p class="feature-description">The summary is built from the original clauses and keeps a reference to each source page.</p>
-          <button id="summarizeButton" class="button button-primary" type="button" disabled>Summarize clauses <span aria-hidden="true">→</span></button>
-          <p id="summaryStatus" class="summary-status">Select a ready document first.</p>
-          <div id="summaryPoints" class="summary-points"></div>
+        <div class="page-intro lx-page-intro"><p class="eyebrow">DOCUMENT ANALYSIS</p><h1>Clause summary</h1><p>A clause-by-clause overview with links back to the source pages.</p></div>
+        <article id="summary" class="panel feature-panel lx-summary-panel">
+          <div class="lx-workflow-heading">
+            <div><p class="eyebrow">MAP · REDUCE</p><h2>Summary points</h2><p class="feature-description">Each point comes from the saved clause summaries and keeps its source references.</p></div>
+            <button id="summarizeButton" class="button button-primary" type="button" disabled>Summarize clauses <span aria-hidden="true">→</span></button>
+          </div>
+          <p id="summaryStatus" class="summary-status" role="status" aria-live="polite">Select a ready document first.</p>
+          <div id="summaryPoints" class="summary-points" aria-live="polite"></div>
         </article>
       </section>
 
@@ -159,23 +160,34 @@
       </section>
 
       <section id="riskPage" class="page-view lx-page-view">
-        <div class="page-intro lx-page-intro"><p class="eyebrow">PERSPECTIVE MATTERS</p><h1>Risk assessment</h1><p>Review issue flags against your position in the agreement.</p></div>
-        <article id="risk" class="panel feature-panel">
-          <div class="feature-heading"><span class="feature-icon icon-amber">◇</span><div><p class="eyebrow">ISSUE FLAGGING</p><h3>Review contract risks</h3></div></div>
-          <p class="feature-description">Select whether you are the Client or Vendor before running the checks.</p>
-          <div class="issue-controls"><label for="perspective" class="control-label">I am the</label><select id="perspective" class="text-input"><option value="">Choose role</option><option value="client">Client</option><option value="vendor">Vendor</option></select><button id="analyzeIssuesButton" class="button button-primary" type="button" disabled>Review risks <span aria-hidden="true">→</span></button></div>
-          <p id="issueStatus" class="summary-status">Select a ready document and role to continue.</p>
-          <div id="issueFlags" class="issue-flags"></div>
-          <details class="extracted-values"><summary>View extracted clause values</summary><pre id="extractedValues">No values extracted yet.</pre></details>
+        <div class="page-intro lx-page-intro"><p class="eyebrow">PERSPECTIVE MATTERS</p><h1>Risk assessment</h1><p>Review saved findings from the Client or Vendor position.</p></div>
+        <article id="risk" class="panel feature-panel lx-review-panel">
+          <div class="lx-workflow-heading"><div><p class="eyebrow">ISSUE FLAGGING</p><h2>Contract findings</h2><p class="feature-description">Findings include source wording and page references returned by the review.</p></div></div>
+          <div class="lx-review-controls">
+            <div class="lx-perspective-field">
+              <span class="lx-field-label">Review as</span>
+              <div class="lx-perspective-toggle" role="group" aria-label="Choose review perspective">
+                <button class="lx-perspective-option" type="button" data-perspective="client" aria-pressed="false">Client</button>
+                <button class="lx-perspective-option" type="button" data-perspective="vendor" aria-pressed="false">Vendor</button>
+              </div>
+              <select id="perspective" class="text-input" aria-label="Review perspective" hidden><option value="">Choose role</option><option value="client">Client</option><option value="vendor">Vendor</option></select>
+            </div>
+            <button id="analyzeIssuesButton" class="button button-primary" type="button" disabled>Review risks <span aria-hidden="true">→</span></button>
+          </div>
+          <p id="issueStatus" class="summary-status" role="status" aria-live="polite">Select a ready document and role to continue.</p>
+          <div class="lx-results-heading"><h3>Findings</h3><span>Ranked by severity</span></div>
+          <div id="issueFlags" class="issue-flags" aria-live="polite"></div>
+          <details class="extracted-values lx-extracted-values"><summary>View extracted clause values</summary><pre id="extractedValues">No values extracted yet.</pre></details>
         </article>
       </section>
 
       <section id="comparisonPage" class="page-view lx-page-view">
         <div class="page-intro lx-page-intro"><p class="eyebrow">VERSION REVIEW</p><h1>Compare versions</h1><p>Clauses are matched by type. Each pair gets a short summary of what changed and who it favors.</p></div>
         <article class="panel comparison-panel lx-comparison-panel">
+          <div class="lx-comparison-heading"><div><p class="eyebrow">DOCUMENT PAIR</p><h2>Choose two versions</h2><p>Both documents must be Ready before a comparison can start.</p></div></div>
           <div class="comparison-controls lx-comparison-controls"><label class="comparison-select-label lx-comparison-select">Document A<select id="compareDocumentA" class="text-input"><option value="">Choose a ready document</option></select></label><button id="swapComparisonButton" class="lx-swap-button" type="button" aria-label="Swap documents A and B" title="Swap documents A and B"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h14m-4-4 4 4-4 4M20 16H6m4-4-4 4 4 4"/></svg></button><label class="comparison-select-label lx-comparison-select">Document B<select id="compareDocumentB" class="text-input"><option value="">Choose a ready document</option></select></label><button id="compareButton" class="button button-primary lx-compare-button" type="button" disabled>Compare versions <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button></div>
-          <p id="comparisonStatus" class="summary-status">Upload two documents, then select them here.</p>
-          <div id="comparisonResults" class="comparison-results lx-comparison-results"></div>
+          <p id="comparisonStatus" class="summary-status" role="status" aria-live="polite">Upload two documents, then select them here.</p>
+          <div id="comparisonResults" class="comparison-results lx-comparison-results" aria-live="polite"></div>
         </article>
       </section>
       <footer class="page-footer">JurisAI · Contract review workspace</footer>
