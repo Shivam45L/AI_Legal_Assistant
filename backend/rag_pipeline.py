@@ -48,7 +48,8 @@ EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM
 CHUNK_WORDS = int(os.getenv("CHUNK_WORDS", "350"))
 CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "50"))
 TOP_K = int(os.getenv("TOP_K", "6"))
-GROQ_RPM_LIMIT = max(1, int(os.getenv("GROQ_RPM_LIMIT", "20")))
+# Leave headroom for the API and Celery worker, which each have their own limiter.
+GROQ_RPM_LIMIT = max(1, int(os.getenv("GROQ_RPM_LIMIT", "4")))
 SUMMARY_MAX_WORKERS = max(1, int(os.getenv("SUMMARY_MAX_WORKERS", "2")))
 OCR_LANGUAGE = os.getenv("OCR_LANGUAGE", "eng")
 OCR_RENDER_SCALE = float(os.getenv("OCR_RENDER_SCALE", "3.0"))
@@ -88,10 +89,21 @@ class GroqRequestLimiter:
 groq_request_limiter = GroqRequestLimiter(GROQ_RPM_LIMIT)
 
 
+class GroqRateLimitError(RuntimeError):
+    """Raised when Groq rejects a request because the account is rate limited."""
+
+
 def invoke_groq(prompt: str):
     """Route every LLM call in this app through the shared RPM limiter."""
     groq_request_limiter.wait_for_slot()
-    return llm.invoke(prompt)
+    try:
+        return llm.invoke(prompt)
+    except Exception as exc:
+        if exc.__class__.__name__ == "RateLimitError":
+            raise GroqRateLimitError(
+                "Groq's request limit was reached. Wait about a minute, then try again."
+            ) from exc
+        raise
 
 
 class Base(DeclarativeBase):

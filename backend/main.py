@@ -336,6 +336,8 @@ async def ask_question(payload: Question, user_id: Annotated[str, Depends(curren
         raise HTTPException(404, "Document not found") from exc
     except rag_pipeline.DocumentNotReady as exc:
         raise HTTPException(409, "Document is not Ready") from exc
+    except rag_pipeline.GroqRateLimitError as exc:
+        raise HTTPException(429, str(exc), headers={"Retry-After": "60"}) from exc
 
 
 @app.post("/documents/{document_id}/summary", status_code=202)

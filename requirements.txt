@@ -1,0 +1,16 @@
+fastapi
+uvicorn[standard]
+python-multipart
+sqlalchemy
+psycopg[binary]
+chromadb
+sentence-transformers
+langchain-groq
+python-dotenv
+argon2-cffi
+PyPDF2
+pypdfium2
+pytesseract
+Pillow
+redis>=5.0,<7
+celery[redis]>=5.5,<6

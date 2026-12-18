@@ -1053,8 +1053,9 @@ async function initializePage() {
     await restoreCurrentPageData();
   }
   if (window.location.pathname.replace(/\/+$/, "") === "/legal-assistant") {
-    if (activeDocumentId) await loadAssistantSourcePage(1);
-    else showSourceMessage("Select a document to view its source.");
+    showSourceMessage(activeDocumentId
+      ? "Select a citation to view its page."
+      : "Select a document to view its source.");
   }
   renderDashboard();
 }
