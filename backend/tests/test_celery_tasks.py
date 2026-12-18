@@ -114,6 +114,7 @@ class IngestionPipelineMockTests(unittest.TestCase):
             def rollback(self): pass
 
         class FakeReader:
+            is_encrypted = False
             pages = [type("Page", (), {"extract_text": lambda self: "1. Payment terms apply."})()]
 
             def __init__(self, source): pass

@@ -1,6 +1,7 @@
 """PostgreSQL, ChromaDB, ingestion, and cited-answer logic."""
 
 import json
+import logging
 import hashlib
 import os
 import re
@@ -47,6 +48,13 @@ LLM_MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-120b")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
 CHUNK_WORDS = int(os.getenv("CHUNK_WORDS", "350"))
 CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "50"))
+
+def validate_chunk_settings(words: int, overlap: int) -> None:
+    if not 0 < overlap < words:
+        raise ValueError("CHUNK_WORDS and CHUNK_OVERLAP must be positive, and overlap must be smaller than chunk size.")
+
+
+validate_chunk_settings(CHUNK_WORDS, CHUNK_OVERLAP)
 TOP_K = int(os.getenv("TOP_K", "6"))
 # Leave headroom for the API and Celery worker, which each have their own limiter.
 GROQ_RPM_LIMIT = max(1, int(os.getenv("GROQ_RPM_LIMIT", "4")))
@@ -59,7 +67,8 @@ if TESSERACT_CMD:
 
 engine = create_engine(DATABASE_URL)
 SessionLocal = sessionmaker(engine, expire_on_commit=False)
-llm = ChatGroq(model=LLM_MODEL, groq_api_key=GROQ_API_KEY)
+logger = logging.getLogger(__name__)
+llm = ChatGroq(model=LLM_MODEL, groq_api_key=GROQ_API_KEY, max_retries=0)
 chroma_client = chromadb.PersistentClient(path=CHROMA_PATH)
 chunks_collection = chroma_client.get_or_create_collection("legal_chunks")
 embedder: SentenceTransformer | None = None
@@ -73,7 +82,8 @@ class GroqRequestLimiter:
         self.starts = deque()
         self.lock = Lock()
 
-    def wait_for_slot(self) -> None:
+    def wait_for_slot(self, max_wait: float | None = None) -> None:
+        deadline = None if max_wait is None else time.monotonic() + max_wait
         while True:
             with self.lock:
                 now = time.monotonic()
@@ -83,6 +93,8 @@ class GroqRequestLimiter:
                     self.starts.append(now)
                     return
                 wait_seconds = 60 - (now - self.starts[0])
+                if deadline is not None and now + wait_seconds > deadline:
+                    raise GroqRateLimitError("Groq's request limit was reached. Please try again later.")
             time.sleep(max(wait_seconds, 0.01))
 
 
@@ -94,16 +106,25 @@ class GroqRateLimitError(RuntimeError):
 
 
 def invoke_groq(prompt: str):
-    """Route every LLM call in this app through the shared RPM limiter."""
-    groq_request_limiter.wait_for_slot()
-    try:
-        return llm.invoke(prompt)
-    except Exception as exc:
-        if exc.__class__.__name__ == "RateLimitError":
-            raise GroqRateLimitError(
-                "Groq's request limit was reached. Wait about a minute, then try again."
-            ) from exc
-        raise
+    """Retry rate limits at most twice, with bounded waits."""
+    for attempt in range(3):
+        groq_request_limiter.wait_for_slot(max_wait=0 if attempt else None)
+        try:
+            return llm.invoke(prompt)
+        except Exception as exc:
+            response = getattr(exc, "response", None)
+            if getattr(exc, "status_code", None) != 429 and getattr(response, "status_code", None) != 429:
+                raise
+            if attempt == 2:
+                raise GroqRateLimitError("Groq's request limit was reached. Please try again later.") from exc
+            headers = getattr(response, "headers", {}) or {}
+            try:
+                delay = float(headers.get("retry-after", 2 ** attempt))
+                if not 0 <= delay < float("inf"):
+                    delay = 2 ** attempt
+            except (ValueError, TypeError):
+                delay = 2 ** attempt
+            time.sleep(min(delay, 30))
 
 
 class Base(DeclarativeBase):
@@ -415,12 +436,28 @@ def delete_document_vectors(document_id: uuid.UUID) -> None:
     chunks_collection.delete(where={"document_id": str(document_id)})
 
 
+def read_validated_pdf(pdf_bytes: bytes):
+    """Open a PDF and reject files that cannot be processed."""
+    try:
+        reader = PdfReader(BytesIO(pdf_bytes))
+        encrypted = reader.is_encrypted
+        page_count = None if encrypted else len(reader.pages)
+    except Exception as exc:
+        raise ValueError("The file could not be read as a PDF.") from exc
+    if encrypted:
+        raise ValueError("Encrypted PDFs are not supported. Upload an unlocked PDF.")
+    if not page_count:
+        raise ValueError("The PDF must contain at least one page.")
+    return reader
+
+
 def ingest_document(document_id: uuid.UUID, progress_callback=None) -> None:
     with SessionLocal() as db:
         document = db.get(Document, document_id)
         if document is None:
             return
         try:
+            reader = read_validated_pdf(document.pdf_bytes)
             # Re-delivery after a worker restart must not leave duplicate clauses/vectors.
             delete_document_vectors(document_id)
             db.execute(delete(Clause).where(
@@ -428,7 +465,6 @@ def ingest_document(document_id: uuid.UUID, progress_callback=None) -> None:
                 Clause.user_id == document.user_id,
             ))
             db.flush()
-            reader = PdfReader(BytesIO(document.pdf_bytes))
             records: list[tuple[Clause, list[tuple[str, str]]]] = []
             with pdfium.PdfDocument(document.pdf_bytes) as rendered_pdf:
                 total_pages = max(1, len(reader.pages))
@@ -703,7 +739,11 @@ def answer_question(document_id: uuid.UUID, user_id: str, question: str) -> dict
         "Return only valid JSON. Use only the supplied evidence.\n\n" + json.dumps(prompt)
     )
     try:
-        result = json.loads(response.content or "{}")
+        result = json.loads(response.content or "")
+    except (ValueError, TypeError) as exc:
+        logger.warning("Groq returned invalid JSON for a document question")
+        raise RuntimeError("The answer could not be read. Please try again.") from exc
+    try:
         claims = result.get("claims", [])
         if result.get("answer", "").strip().lower() == "not found" or not claims:
             return {"answer": "not found", "claims": [], "citations": []}
@@ -731,8 +771,9 @@ def answer_question(document_id: uuid.UUID, user_id: str, question: str) -> dict
             "claims": claims,
             "citations": citations,
         }
-    except (ValueError, TypeError, KeyError, json.JSONDecodeError):
-        return {"answer": "not found", "claims": [], "citations": []}
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        logger.warning("Groq returned an invalid answer structure")
+        raise RuntimeError("The answer could not be read. Please try again.") from exc
 
 
 def get_document_summary(document_id: uuid.UUID, user_id: str) -> dict:

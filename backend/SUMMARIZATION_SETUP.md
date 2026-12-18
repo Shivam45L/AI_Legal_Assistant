@@ -6,10 +6,10 @@ For clauses without a saved map summary, the background worker sends one clause 
 
 ## Settings
 
-Add these settings to the project `.env` file:
+The code defaults to `GROQ_RPM_LIMIT=4` and `SUMMARY_MAX_WORKERS=2`. To override them, set these values in the project `.env` file:
 
 ```env
-GROQ_RPM_LIMIT=20
+GROQ_RPM_LIMIT=4
 SUMMARY_MAX_WORKERS=2
 ```
 
@@ -20,4 +20,5 @@ SUMMARY_MAX_WORKERS=2
 - `POST /documents/{document_id}/summary` starts the background job or returns its saved state.
 - `GET /documents/{document_id}/summary` returns `NotStarted`, `Processing`, `Ready`, or `Error`, plus cited points when ready.
 
-The frontend already supplies the same `X-User-ID` header used by the document routes.
+The frontend uses the authenticated session cookie for these routes.
+
