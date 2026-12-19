@@ -12,6 +12,7 @@ from . import redis_client
 
 logger = logging.getLogger(__name__)
 CACHE_NAMESPACE = "jurisai:cache:v1"
+SUMMARY_PROMPT_VERSION = 2
 def _ttl_from_env(name: str, default: int) -> int:
     try:
         return max(1, int(os.getenv(name, str(default))))
@@ -73,7 +74,7 @@ def summary_cache_key(
     scope_version = _json_digest({
         "source_fingerprint": source_fingerprint,
         "model": model,
-        "prompt_version": 1,
+        "prompt_version": SUMMARY_PROMPT_VERSION,
     })
     return f"{CACHE_NAMESPACE}:summary:{scope_user}:{scope_document}:{scope_version}"
 

@@ -513,3 +513,35 @@ h1, .auth-story h1 { margin: 5px 0 8px; font-family: var(--serif); font-size: cl
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
 }
+.lx-extracted-list {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.lx-extracted-card {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.lx-extracted-card h4,
+.lx-extracted-card dl,
+.lx-extracted-card dd {
+  margin: 0;
+}
+
+.lx-extracted-card dl {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) minmax(0, 2fr);
+  gap: 6px 12px;
+  font-size: 14px;
+}
+
+.lx-extracted-card dt {
+  color: var(--muted);
+}

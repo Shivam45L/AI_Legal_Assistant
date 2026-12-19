@@ -1,0 +1,80 @@
+import os
+import unittest
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+
+class SummarySafetyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://test:test@localhost/test")
+        os.environ.setdefault("GROQ_API_KEY", "test-key")
+        chroma = patch("chromadb.PersistentClient", return_value=MagicMock())
+        chroma.start()
+        cls.addClassCleanup(chroma.stop)
+        from backend import rag_pipeline
+        cls.pipeline = rag_pipeline
+
+    def test_missing_substantive_reference_fails(self):
+        response = SimpleNamespace(content='{"points":[{"text":"One","clause_refs":["a"]}]}')
+        with patch.object(self.pipeline, "invoke_groq", return_value=response):
+            with self.assertRaisesRegex(ValueError, "missing or invalid"):
+                self.pipeline.reduce_document_summaries([
+                    {"clause_ref": "a", "summary": "First"},
+                    {"clause_ref": "b", "summary": "Second"},
+                ])
+
+    def test_shortening_preserves_all_references(self):
+        points = [{"text": str(i), "clause_refs": [str(i)]} for i in range(12)]
+        shortened = self.pipeline.concise_summary_points(points)
+        self.assertEqual(len(shortened), 8)
+        self.assertEqual({r for p in shortened for r in p["clause_refs"]}, {str(i) for i in range(12)})
+
+    def test_invalid_json_is_not_silently_used(self):
+        with patch.object(self.pipeline, "invoke_groq", return_value=SimpleNamespace(content="")):
+            with self.assertRaises(ValueError):
+                self.pipeline.reduce_document_summaries([{"clause_ref": "a", "summary": "First"}])
+
+    def test_transient_failure_retries_with_limiter(self):
+        error = RuntimeError("temporary")
+        error.response = SimpleNamespace(status_code=503, headers={"retry-after": "90"})
+        with patch.object(self.pipeline, "llm") as llm, \
+             patch.object(self.pipeline, "groq_request_limiter") as limiter, \
+             patch.object(self.pipeline.time, "sleep") as sleep:
+            llm.invoke.side_effect = [error, "ok"]
+            self.assertEqual(self.pipeline.invoke_groq("test"), "ok")
+            self.assertEqual(limiter.wait_for_slot.call_count, 2)
+            sleep.assert_called_once_with(30)
+
+    def test_summary_cache_version_changes_key(self):
+        from backend import cache_service
+        current = cache_service.summary_cache_key("u", "d", "hash", model="m")
+        with patch.object(cache_service, "SUMMARY_PROMPT_VERSION", 1):
+            previous = cache_service.summary_cache_key("u", "d", "hash", model="m")
+        self.assertNotEqual(current, previous)
+
+    def test_skipped_clauses_are_not_reduced(self):
+        import uuid
+        from backend.cache_service import SUMMARY_PROMPT_VERSION
+
+        document_id, first, second = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        clauses = [
+            SimpleNamespace(id=first, page_number=1, clause_type="heading", full_text="Title", clause_order=1),
+            SimpleNamespace(id=second, page_number=1, clause_type="payment", full_text="Pay monthly", clause_order=2),
+        ]
+        prefix = f"v{SUMMARY_PROMPT_VERSION}:"
+        saved = [
+            SimpleNamespace(clause_id=first, summary_text=prefix + "SKIP"),
+            SimpleNamespace(clause_id=second, summary_text=prefix + "Pay monthly."),
+        ]
+        db = MagicMock()
+        db.scalars.side_effect = [SimpleNamespace(all=lambda: clauses), SimpleNamespace(all=lambda: saved)]
+        db.get.return_value = SimpleNamespace()
+        session = MagicMock()
+        session.__enter__.return_value = db
+        with patch.object(self.pipeline, "SessionLocal", return_value=session), \
+             patch.object(self.pipeline, "reduce_document_summaries", return_value=[
+                 {"text": "Pay monthly.", "clause_refs": [str(second)]}
+             ]) as reduce:
+            self.pipeline.run_document_summary(document_id, "user")
+        self.assertEqual([item["clause_ref"] for item in reduce.call_args.args[0]], [str(second)])

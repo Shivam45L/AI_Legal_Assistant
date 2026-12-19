@@ -142,8 +142,6 @@ def _progress(task, stage: str, percent: int) -> None:
 
 
 def mark_document_error(document_id: str, user_id: str, message: str) -> None:
-    from sqlalchemy import select
-
     document_uuid = uuid.UUID(document_id)
     with rag_pipeline.SessionLocal() as db:
         document = db.scalar(select(rag_pipeline.Document).where(
@@ -236,7 +234,7 @@ def rebuild_document_index_task(self) -> dict[str, Any]:
 def mark_summary_error(document_id: str, user_id: str, message: str) -> None:
     with rag_pipeline.SessionLocal() as db:
         summary = db.get(rag_pipeline.DocumentSummary, uuid.UUID(document_id))
-        if summary and summary.user_id == user_id:
+        if summary and summary.user_id == user_id and summary.status == "Processing":
             summary.status = "Error"
             summary.error_message = message[:2000]
             db.commit()
@@ -278,7 +276,7 @@ def mark_issue_error(document_id: str, user_id: str, perspective: str, message: 
             rag_pipeline.IssueAnalysis.user_id == user_id,
             rag_pipeline.IssueAnalysis.perspective == perspective,
         ))
-        if analysis:
+        if analysis and analysis.status == "Processing":
             analysis.status = "Error"
             analysis.error_message = message[:2000]
             db.commit()
@@ -317,7 +315,7 @@ def mark_comparison_error(comparison_id: str, user_id: str, message: str) -> Non
             rag_pipeline.DocumentComparison.id == uuid.UUID(comparison_id),
             rag_pipeline.DocumentComparison.user_id == user_id,
         ))
-        if comparison:
+        if comparison and comparison.status == "Processing":
             comparison.status = "Error"
             comparison.error_message = message[:2000]
             db.commit()

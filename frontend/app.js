@@ -1392,7 +1392,7 @@ async function pollComparison(comparisonId) {
       renderComparison(state);
       return;
     }
-    if (state.status === "Error") throw new Error("Comparison failed");
+    if (state.status === "Error") throw new Error(state.error || "Comparison failed. Please retry.");
     comparisonStatus.textContent = "Comparing matched clauses…";
     await new Promise(resolve => setTimeout(resolve, 1500));
   }
@@ -1423,8 +1423,8 @@ compareButton.addEventListener("click", async () => {
     } else {
       await pollComparison(activeComparisonId);
     }
-  } catch {
-    comparisonStatus.textContent = "The comparison could not start or finish. Check the selected documents and try again.";
+  } catch (error) {
+    comparisonStatus.textContent = error.message || "The comparison could not finish. Please retry.";
   } finally {
     updateCompareButton();
   }
@@ -1496,7 +1496,54 @@ function renderIssueAnalysis(state) {
     }
     issueFlags.append(card);
   }
-  extractedValues.textContent = JSON.stringify(state.extracted_values || [], null, 2);
+  renderExtractedValues(state.extracted_values);
+}
+
+function renderExtractedValues(records) {
+  extractedValues.replaceChildren();
+  if (!Array.isArray(records) || !records.length) {
+    extractedValues.textContent = "No values extracted yet.";
+    return;
+  }
+
+  const fields = [
+    ["notice_days", "Notice days"], ["liability_cap", "Liability cap"],
+    ["liability_cap_amount", "Cap amount"], ["cap_currency", "Cap currency"],
+    ["interest_rate_percent", "Interest rate (%)"], ["interest_period", "Interest period"],
+    ["auto_renewal", "Auto-renewal"], ["governing_law", "Governing law"],
+    ["risk_bearer", "Risk bearer"],
+  ];
+  for (const record of records) {
+    const values = record.values || {};
+    const card = document.createElement("article");
+    card.className = "lx-extracted-card";
+    const title = document.createElement("h4");
+    title.textContent = (record.clause_type || "Clause") + " · page " + record.page_number;
+    const list = document.createElement("dl");
+    for (const [key, label] of fields) {
+      let value = values[key];
+      if (key === "interest_period" && !value) value = "unknown";
+      if (value === null || value === undefined || value === "") continue;
+      const term = document.createElement("dt");
+      term.textContent = label;
+      const definition = document.createElement("dd");
+      definition.textContent = String(value);
+      list.append(term, definition);
+    }
+    card.append(title, list);
+    const quote = values.value_quotes?.interest_rate_percent;
+    if (typeof quote === "string" && quote.trim()) {
+      const evidence = document.createElement("blockquote");
+      evidence.className = "lx-finding-evidence";
+      const label = document.createElement("span");
+      label.textContent = "Extracted interest quote";
+      const text = document.createElement("p");
+      text.textContent = quote;
+      evidence.append(label, text);
+      card.append(evidence);
+    }
+    extractedValues.append(card);
+  }
 }
 
 async function pollIssueAnalysis() {
@@ -1508,7 +1555,7 @@ async function pollIssueAnalysis() {
     if (!response.ok) throw new Error(state.detail || "Could not read issue analysis status");
     issueStatus.textContent = state.status === "Processing" ? "Reviewing clauses…" :
       state.status === "Ready" ? `${state.flags.length} issue(s) found for the ${perspective} perspective.` :
-      state.status === "Error" ? "The risk review could not be completed. Please try again." : "Preparing issue analysis…";
+      state.status === "Error" ? (state.error || "The risk review could not be completed. Please try again.") : "Preparing issue analysis…";
     if (state.status === "Ready") {
       renderIssueAnalysis(state);
       return;
@@ -1635,7 +1682,7 @@ async function pollSummary() {
     if (!response.ok) throw new Error(state.detail || "Could not read summary status");
     summaryStatus.textContent = state.status === "Processing" ? "Summarizing clauses…" :
       state.status === "Ready" ? (state.points.length ? "Summary ready" : "No clauses were extracted.") :
-      state.status === "Error" ? "The summary could not be completed. Please try again." : "Preparing summary…";
+      state.status === "Error" ? (state.error || "The summary could not be completed. Please try again.") : "Preparing summary…";
     if (state.status === "Ready") {
       renderSummary(state.points);
       return;
