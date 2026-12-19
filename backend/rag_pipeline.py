@@ -1,6 +1,7 @@
 """PostgreSQL, ChromaDB, ingestion, and cited-answer logic."""
 
 import json
+from difflib import SequenceMatcher
 import logging
 import hashlib
 import os
@@ -1311,6 +1312,84 @@ def _compare_clause_pair(clause_a: Clause, clause_b: Clause) -> dict:
     }
 
 
+def normalize_clause_text(text: str) -> str:
+    """Preserve punctuation and numbers while ignoring case and whitespace."""
+    return " ".join(text.casefold().split())
+
+
+def clause_heading(text: str) -> str | None:
+    first_line = text.strip().splitlines()[0] if text.strip() else ""
+    number = re.match(r"^(?:\d+(?:\.\d+)*[.)]?|\([a-zA-Z0-9]+\))\s+", first_line)
+    if number:
+        return number.group().strip().casefold()
+    if len(first_line) <= 80 and first_line.isupper():
+        return normalize_clause_text(first_line)
+    return None
+
+
+def match_document_clauses(clauses_a: list, clauses_b: list) -> tuple[list, set, set, set, set]:
+    """Return pairs, remaining indices and uncertain indices on each side."""
+    texts_a = [normalize_clause_text(clause.full_text) for clause in clauses_a]
+    texts_b = [normalize_clause_text(clause.full_text) for clause in clauses_b]
+    remaining_a = set(range(len(clauses_a)))
+    remaining_b = set(range(len(clauses_b)))
+    pairs = []
+
+    for a in sorted(remaining_a):
+        matches = [b for b in sorted(remaining_b) if texts_a[a] and texts_a[a] == texts_b[b]]
+        if matches:
+            b = matches[0]
+            pairs.append((a, b, True))
+            remaining_a.remove(a)
+            remaining_b.remove(b)
+
+    def score(a, b):
+        return SequenceMatcher(None, texts_a[a], texts_b[b], autojunk=False).ratio()
+
+    def match_candidates(use_heading: bool, threshold: float):
+        candidates = []
+        for a in sorted(remaining_a):
+            for b in sorted(remaining_b):
+                if use_heading:
+                    heading = clause_heading(clauses_a[a].full_text)
+                    if not heading or heading != clause_heading(clauses_b[b].full_text):
+                        continue
+                similarity = score(a, b)
+                bonus = 0.02 if clauses_a[a].clause_type == clauses_b[b].clause_type else 0
+                candidates.append((similarity + bonus, similarity, a, b))
+
+        candidates.sort(reverse=True)
+        ranks_a, ranks_b = {}, {}
+        for ranked, _, a, b in candidates:
+            ranks_a.setdefault(a, []).append((ranked, b))
+            ranks_b.setdefault(b, []).append((ranked, a))
+        for ranked, similarity, a, b in candidates:
+            if similarity < threshold or a not in remaining_a or b not in remaining_b:
+                continue
+            # Require a clear best candidate in both directions.
+            rivals = [rank for rank, other in ranks_a[a][:2] if other != b and other in remaining_b]
+            rivals += [rank for rank, other in ranks_b[b][:2] if other != a and other in remaining_a]
+            if rivals and ranked - max(rivals) < 0.05:
+                continue
+            pairs.append((a, b, False))
+            remaining_a.remove(a)
+            remaining_b.remove(b)
+
+    match_candidates(True, 0.70)
+    match_candidates(False, 0.75)
+    uncertain_a, uncertain_b = set(), set()
+    for a in remaining_a:
+        for b in range(len(clauses_b)):
+            if score(a, b) >= 0.60:
+                uncertain_a.add(a)
+                if b in remaining_b:
+                    uncertain_b.add(b)
+    for b in remaining_b:
+        if any(score(a, b) >= 0.60 for a in range(len(clauses_a))):
+            uncertain_b.add(b)
+    return pairs, remaining_a, remaining_b, uncertain_a, uncertain_b
+
+
 def run_document_comparison(comparison_id: uuid.UUID, user_id: str) -> None:
     try:
         with SessionLocal() as db:
@@ -1328,56 +1407,53 @@ def run_document_comparison(comparison_id: uuid.UUID, user_id: str) -> None:
                 Clause.document_id == document_b_id, Clause.user_id == user_id
             ).order_by(Clause.page_number, Clause.clause_order, Clause.id)).all()
 
-        grouped_a: dict[str, list[Clause]] = {}
-        grouped_b: dict[str, list[Clause]] = {}
-        for clause in clauses_a:
-            grouped_a.setdefault(clause.clause_type.casefold(), []).append(clause)
-        for clause in clauses_b:
-            grouped_b.setdefault(clause.clause_type.casefold(), []).append(clause)
-
-        paired: list[tuple[int, Clause, Clause]] = []
-        unmatched_a: list[Clause] = []
-        unmatched_b: list[Clause] = []
-        position = 0
-        for clause_type in sorted(set(grouped_a) | set(grouped_b)):
-            group_a, group_b = grouped_a.get(clause_type, []), grouped_b.get(clause_type, [])
-            common_count = min(len(group_a), len(group_b))
-            for index in range(common_count):
-                paired.append((position, group_a[index], group_b[index]))
-                position += 1
-            unmatched_a.extend(group_a[common_count:])
-            unmatched_b.extend(group_b[common_count:])
-
+        pairs, remaining_a, remaining_b, uncertain_a, uncertain_b = match_document_clauses(clauses_a, clauses_b)
         indexed_results: list[tuple[int, dict]] = []
-        if paired:
-            with ThreadPoolExecutor(max_workers=min(SUMMARY_MAX_WORKERS, len(paired))) as pool:
+        changed_pairs = []
+        for a, b, exact in pairs:
+            clause_a, clause_b = clauses_a[a], clauses_b[b]
+            if exact:
+                indexed_results.append((a, {
+                    "status": "unchanged", "clause_type": clause_a.clause_type,
+                    "title": f"{clause_a.clause_type.title()} clause",
+                    "summary": "The clause text is unchanged.",
+                    "who_favors": "neither", "reason": "Text matches after case and whitespace normalization.",
+                    "document_a_clause": _comparison_clause_ref(clause_a, document_a_id),
+                    "document_b_clause": _comparison_clause_ref(clause_b, document_b_id),
+                }))
+            else:
+                changed_pairs.append((a, clause_a, clause_b))
+        if changed_pairs:
+            with ThreadPoolExecutor(max_workers=min(SUMMARY_MAX_WORKERS, len(changed_pairs))) as pool:
                 futures = {
                     pool.submit(_compare_clause_pair, clause_a, clause_b): index
-                    for index, clause_a, clause_b in paired
+                    for index, clause_a, clause_b in changed_pairs
                 }
                 for future in as_completed(futures):
                     indexed_results.append((futures[future], future.result()))
 
-        for clause in unmatched_a:
-            indexed_results.append((position, {
-                "status": "removed", "clause_type": clause.clause_type,
-                "title": f"{clause.clause_type.title()} clause removed",
-                "summary": "Present in Document A with no same-type match in Document B.",
-                "who_favors": "unclear", "reason": "No unmatched clause of this type was found in Document B.",
+        for index in sorted(remaining_a):
+            clause = clauses_a[index]
+            uncertain = index in uncertain_a
+            indexed_results.append((index, {
+                "status": "unmatched" if uncertain else "removed", "clause_type": clause.clause_type,
+                "title": f"{clause.clause_type.title()} clause {'unmatched' if uncertain else 'removed'}",
+                "summary": "Matching was uncertain for this clause." if uncertain else "Present only in Document A.",
+                "who_favors": "unclear", "reason": "Review possible matches manually." if uncertain else "No plausible match in Document B.",
                 "document_a_clause": _comparison_clause_ref(clause, document_a_id),
                 "document_b_clause": None,
             }))
-            position += 1
-        for clause in unmatched_b:
-            indexed_results.append((position, {
-                "status": "added", "clause_type": clause.clause_type,
-                "title": f"{clause.clause_type.title()} clause added",
-                "summary": "Present in Document B with no same-type match in Document A.",
-                "who_favors": "unclear", "reason": "No unmatched clause of this type was found in Document A.",
+        for index in sorted(remaining_b):
+            clause = clauses_b[index]
+            uncertain = index in uncertain_b
+            indexed_results.append((len(clauses_a) + index, {
+                "status": "unmatched" if uncertain else "added", "clause_type": clause.clause_type,
+                "title": f"{clause.clause_type.title()} clause {'unmatched' if uncertain else 'added'}",
+                "summary": "Matching was uncertain for this clause." if uncertain else "Present only in Document B.",
+                "who_favors": "unclear", "reason": "Review possible matches manually." if uncertain else "No plausible match in Document A.",
                 "document_a_clause": None,
                 "document_b_clause": _comparison_clause_ref(clause, document_b_id),
             }))
-            position += 1
 
         indexed_results.sort(key=lambda item: item[0])
         results = [item for _, item in indexed_results]

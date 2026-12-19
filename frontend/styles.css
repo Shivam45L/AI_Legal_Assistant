@@ -376,6 +376,8 @@ h1, .auth-story h1 { margin: 5px 0 8px; font-family: var(--serif); font-size: cl
 .lx-change-added { background: var(--green-soft); color: #28734d; }
 .lx-change-removed { background: var(--red-soft); color: var(--red); }
 .lx-change-unchanged { background: #eceeea; color: #44534a; }
+.lx-change-unmatched { background: var(--amber-soft); color: #795719; }
+.lx-filter-unmatched .lx-filter-dot { background: #b7791f; }
 .lx-favors-client, .lx-favors-vendor { background: var(--info); color: #fff; }
 .lx-favors-neither { background: var(--green-soft); color: var(--green); }
 .lx-result-summary { grid-column: 1 / -1; margin: 0; font-size: 15px; font-weight: 600; }

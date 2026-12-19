@@ -1142,7 +1142,7 @@ function renderComparison(state) {
     }
     comparisonResults.append(pair);
   }
-  const counts = { all: results.length, changed: 0, added: 0, removed: 0, unchanged: 0 };
+  const counts = { all: results.length, changed: 0, added: 0, removed: 0, unchanged: 0, unmatched: 0 };
   for (const result of results) {
     const status = String(result.status || "changed").toLowerCase();
     if (Object.hasOwn(counts, status)) counts[status] += 1;
@@ -1155,7 +1155,7 @@ function renderComparison(state) {
   count.textContent = `${results.length} ${results.length === 1 ? "clause" : "clauses"} compared`;
   const filters = document.createElement("div");
   filters.className = "lx-comparison-filters";
-  const filterLabels = [["all", "All"], ["changed", "Changed"], ["added", "Added"], ["removed", "Removed"], ["unchanged", "Unchanged"]];
+  const filterLabels = [["all", "All"], ["changed", "Changed"], ["added", "Added"], ["removed", "Removed"], ["unchanged", "Unchanged"], ["unmatched", "Unmatched"]];
   for (const [key, label] of filterLabels) {
     const button = document.createElement("button");
     button.className = `lx-filter-pill lx-filter-${key}${activeComparisonFilter === key ? " is-active" : ""}`;
@@ -1313,8 +1313,11 @@ function renderComparisonCard(result) {
   favors.textContent = favor === "client" ? "Favors Client" : favor === "vendor" ? "Favors Vendor" : favor === "neither" ? "Neutral" : "Unclear";
   const summary = document.createElement("p");
   summary.className = "lx-result-summary";
-  summary.textContent = result.summary || "No comparison summary was provided.";
-  header.append(tags, summary, favors);
+  summary.textContent = status === "unmatched"
+    ? "Matching was uncertain. Review this clause manually."
+    : result.summary || "No comparison summary was provided.";
+  header.append(tags, summary);
+  if (status !== "unmatched") header.append(favors);
   card.append(header);
   if (result.reason) {
     const reason = document.createElement("p");
@@ -1354,7 +1357,9 @@ function renderComparisonCard(result) {
     body.className = "lx-clause-text";
     if (!ref) {
       body.classList.add("lx-clause-absent");
-      body.textContent = `This clause is not in version ${side}.`;
+      body.textContent = status === "unmatched"
+        ? `No confident match in version ${side}. Review the source manually.`
+        : `This clause is not in version ${side}.`;
     } else if (status === "added" && side === "B") {
       const added = document.createElement("span");
       added.className = "lx-diff-added";
