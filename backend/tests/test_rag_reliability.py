@@ -14,6 +14,9 @@ class ReliabilityTests(unittest.TestCase):
         cls.addClassCleanup(chroma.stop)
         from backend import rag_pipeline
         cls.pipeline = rag_pipeline
+        shared_limit = patch.object(rag_pipeline, "wait_for_groq_slot")
+        shared_limit.start()
+        cls.addClassCleanup(shared_limit.stop)
 
     def test_chunk_settings_require_positive_smaller_overlap(self):
         self.pipeline.validate_chunk_settings(10, 2)

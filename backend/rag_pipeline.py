@@ -10,6 +10,7 @@ import uuid
 import time
 from datetime import datetime
 from collections import deque
+from contextvars import ContextVar
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from io import BytesIO
 from pathlib import Path
@@ -17,6 +18,7 @@ from threading import Lock
 
 import chromadb
 from groq import APIConnectionError
+from redis.exceptions import RedisError
 import pypdfium2 as pdfium
 import pytesseract
 from dotenv import load_dotenv
@@ -28,6 +30,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 from .cache_service import SUMMARY_PROMPT_VERSION
+from .shared_groq_limit import wait_for_groq_slot
 
 # Resolve the project-level .env independently of the shell's working directory.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -105,19 +108,36 @@ class GroqRequestLimiter:
 
 
 groq_request_limiter = GroqRequestLimiter(GROQ_RPM_LIMIT)
+groq_metrics = ContextVar("groq_metrics", default=None)
 
 
 class GroqRateLimitError(RuntimeError):
     """Raised when Groq rejects a request because the account is rate limited."""
 
 
+class GroqTemporaryError(RuntimeError):
+    """A temporary Groq service failure that may be retried."""
+
+
+def is_temporary_review_error(exc: Exception) -> bool:
+    return isinstance(exc, (GroqRateLimitError, GroqTemporaryError, RedisError, TimeoutError))
+
+
 def invoke_groq(prompt: str):
     """Retry temporary Groq failures at most twice, using the process limiter."""
     for attempt in range(3):
         groq_request_limiter.wait_for_slot(max_wait=30 if attempt else None)
+        wait_for_groq_slot(GROQ_RPM_LIMIT)
+        metrics = groq_metrics.get()
+        if metrics is not None:
+            metrics["api_calls"] += 1
+            if attempt:
+                metrics["retries"] += 1
         try:
             return llm.invoke(prompt)
         except Exception as exc:
+            if metrics is not None:
+                metrics["failures"] += 1
             response = getattr(exc, "response", None)
             status = getattr(exc, "status_code", None) or getattr(response, "status_code", None)
             if status not in {408, 429, 500, 502, 503, 504} and not isinstance(exc, APIConnectionError):
@@ -125,7 +145,7 @@ def invoke_groq(prompt: str):
             if attempt == 2:
                 if status == 429:
                     raise GroqRateLimitError("Groq's request limit was reached. Please try again later.") from exc
-                raise RuntimeError("Groq is temporarily unavailable. Please try again later.") from exc
+                raise GroqTemporaryError("Groq is temporarily unavailable. Please try again later.") from exc
             headers = getattr(response, "headers", {}) or {}
             try:
                 delay = float(headers.get("retry-after", 2 ** attempt))
@@ -1232,6 +1252,8 @@ def _analyze_clause_issues(clause: Clause, perspective: str, result: dict | None
     if result is None:
         response = invoke_groq(prompt)
         result = _read_model_json(response.content)
+    if not isinstance(result.get("values"), dict) or not isinstance(result.get("flags"), list):
+        raise ValueError("Groq returned an incomplete clause review.")
     values = result.get("values") if isinstance(result.get("values"), dict) else {}
     values["interest_period"] = _interest_period(values.get("interest_period"))
     quotes = values.get("value_quotes") if isinstance(values.get("value_quotes"), dict) else {}
@@ -1361,6 +1383,15 @@ def _merge_flags(flags: list[dict]) -> list[dict]:
     return sorted(merged.values(), key=lambda item: (-_SEVERITY_RANK[item["severity"]], item["title"].casefold()))
 
 
+def _issue_checkpoint(analysis: IssueAnalysis) -> dict:
+    saved = json.loads(analysis.extracted_values_json) if analysis.extracted_values_json else {}
+    if isinstance(saved, list):
+        saved = {}  # Older completed reviews contain only extracted values.
+    return {"records": saved.get("records", []), "total": saved.get("total", 0),
+            "started_at": saved.get("started_at"),
+            "metrics": saved.get("metrics", {"seconds": 0, "api_calls": 0, "retries": 0, "failures": 0})}
+
+
 def _issue_analysis_state(db, analysis: IssueAnalysis) -> dict:
     rows = db.scalars(select(IssueFlag).where(
         IssueFlag.document_id == analysis.document_id,
@@ -1368,7 +1399,9 @@ def _issue_analysis_state(db, analysis: IssueAnalysis) -> dict:
         IssueFlag.perspective == analysis.perspective,
     )).all()
     rows.sort(key=lambda item: (-_SEVERITY_RANK.get(item.severity, 0), item.title.casefold()))
-    extracted = json.loads(analysis.extracted_values_json) if analysis.extracted_values_json else []
+    saved = json.loads(analysis.extracted_values_json) if analysis.extracted_values_json else []
+    checkpoint = _issue_checkpoint(analysis)
+    extracted = [item["record"] for item in checkpoint["records"]] if isinstance(saved, dict) else saved
     for record in extracted:
         values = record.get("values")
         if isinstance(values, dict):
@@ -1376,6 +1409,10 @@ def _issue_analysis_state(db, analysis: IssueAnalysis) -> dict:
     return {
         "document_id": str(analysis.document_id), "perspective": analysis.perspective,
         "status": analysis.status,
+        "progress": {"completed": len(checkpoint["records"]), "total": checkpoint["total"],
+                     "percent": int(100 * len(checkpoint["records"]) / checkpoint["total"])
+                     if checkpoint["total"] else 0} if isinstance(saved, dict) else None,
+        "metrics": checkpoint["metrics"] if isinstance(saved, dict) else None,
         "extracted_values": extracted,
         "flags": [{
             "title": item.title, "severity": item.severity, "category": item.category,
@@ -1409,7 +1446,9 @@ def start_issue_analysis(document_id: uuid.UUID, user_id: str, perspective: str)
     if perspective not in {"client", "vendor"}:
         raise ValueError("Perspective must be client or vendor")
     with SessionLocal() as db:
-        document = db.scalar(select(Document).where(Document.id == document_id, Document.user_id == user_id))
+        document = db.scalar(select(Document).where(
+            Document.id == document_id, Document.user_id == user_id
+        ).with_for_update())
         if document is None:
             raise DocumentNotFound
         if document.status != "Ready":
@@ -1427,26 +1466,72 @@ def start_issue_analysis(document_id: uuid.UUID, user_id: str, perspective: str)
         else:
             analysis.status = "Processing"
             analysis.error_message = None
-            analysis.extracted_values_json = None
         db.commit()
     return get_issue_analysis(document_id, user_id, perspective), True
 
 
+def _locked_issue_analysis(db, document_id, user_id, perspective):
+    analysis = db.scalar(select(IssueAnalysis).where(
+        IssueAnalysis.document_id == document_id,
+        IssueAnalysis.user_id == user_id,
+        IssueAnalysis.perspective == perspective,
+    ).with_for_update())
+    if analysis is None:
+        raise DocumentNotFound
+    return analysis
+
+
 def run_issue_analysis(document_id: uuid.UUID, user_id: str, perspective: str) -> None:
+    started = time.time()
     try:
         with SessionLocal() as db:
             clauses = db.scalars(select(Clause).where(
                 Clause.document_id == document_id, Clause.user_id == user_id
             ).order_by(Clause.page_number, Clause.clause_order, Clause.id)).all()
-        mapped: list[dict] = []
-        clause_flags: list[dict] = []
+
         for batch in _analysis_batches(clauses, lambda c: len(c.full_text)):
-            for result in _analyze_issue_batch(batch, perspective):
-                mapped.append(result["record"])
-                clause_flags.extend(result["flags"])
-        mapped.sort(key=lambda item: (item["page_number"], item["clause_order"] or 0, item["clause_id"]))
-        flags = _merge_flags(clause_flags + _missing_clause_flags(clauses, document_id))
+            # Serialize workers for this review and recheck the checkpoint under the lock.
+            with SessionLocal() as db:
+                analysis = _locked_issue_analysis(db, document_id, user_id, perspective)
+                if analysis.status == "Ready":
+                    return
+                if analysis.status == "Error":
+                    raise RuntimeError("This risk review was stopped. Start it again to resume.")
+                checkpoint = _issue_checkpoint(analysis)
+                if checkpoint["started_at"] is None:
+                    checkpoint["started_at"] = started
+                checkpoint["total"] = len(clauses)
+                done = {item["record"]["clause_id"] for item in checkpoint["records"]}
+                pending = [clause for clause in batch if str(clause.id) not in done]
+                metrics = {"api_calls": 0, "retries": 0, "failures": 0}
+                token = groq_metrics.set(metrics)
+                try:
+                    if pending:
+                        checkpoint["records"].extend(_analyze_issue_batch(pending, perspective))
+                except Exception as exc:
+                    if not is_temporary_review_error(exc):
+                        analysis.status = "Error"
+                        analysis.error_message = workflow_error_message(exc)
+                    raise
+                finally:
+                    groq_metrics.reset(token)
+                    for key, value in metrics.items():
+                        checkpoint["metrics"][key] += value
+                    checkpoint["metrics"]["seconds"] = max(0, time.time() - checkpoint["started_at"])
+                    analysis.extracted_values_json = json.dumps(checkpoint, ensure_ascii=False)
+                    db.commit()
+
         with SessionLocal() as db:
+            analysis = _locked_issue_analysis(db, document_id, user_id, perspective)
+            if analysis.status == "Ready":
+                return
+            checkpoint = _issue_checkpoint(analysis)
+            expected = {str(clause.id) for clause in clauses}
+            actual = {item["record"]["clause_id"] for item in checkpoint["records"]}
+            if actual != expected:
+                raise ValueError("Risk review checkpoint does not match the document clauses.")
+            clause_flags = [flag for item in checkpoint["records"] for flag in item["flags"]]
+            flags = _merge_flags(clause_flags + _missing_clause_flags(clauses, document_id))
             db.execute(delete(IssueFlag).where(
                 IssueFlag.document_id == document_id,
                 IssueFlag.user_id == user_id,
@@ -1459,24 +1544,16 @@ def run_issue_analysis(document_id: uuid.UUID, user_id: str, perspective: str) -
                     description=flag["description"], evidence=flag["evidence"],
                     references_json=json.dumps(flag["references"], ensure_ascii=False),
                 ))
-            analysis = db.scalar(select(IssueAnalysis).where(
-                IssueAnalysis.document_id == document_id,
-                IssueAnalysis.user_id == user_id,
-                IssueAnalysis.perspective == perspective,
-            ))
-            if analysis:
-                analysis.status = "Ready"
-                analysis.extracted_values_json = json.dumps(mapped, ensure_ascii=False)
-                analysis.error_message = None
+            checkpoint["total"] = len(clauses)
+            checkpoint["metrics"]["seconds"] = max(0, time.time() - (checkpoint["started_at"] or started))
+            analysis.extracted_values_json = json.dumps(checkpoint, ensure_ascii=False)
+            analysis.status = "Ready"
+            analysis.error_message = None
             db.commit()
     except Exception as exc:
         with SessionLocal() as db:
-            analysis = db.scalar(select(IssueAnalysis).where(
-                IssueAnalysis.document_id == document_id,
-                IssueAnalysis.user_id == user_id,
-                IssueAnalysis.perspective == perspective,
-            ))
-            if analysis:
+            analysis = _locked_issue_analysis(db, document_id, user_id, perspective)
+            if analysis.status != "Ready" and not is_temporary_review_error(exc):
                 analysis.status = "Error"
                 analysis.error_message = workflow_error_message(exc)
                 db.commit()

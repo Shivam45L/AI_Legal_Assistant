@@ -175,6 +175,8 @@
             <button id="analyzeIssuesButton" class="button button-primary" type="button" disabled>Review risks <span aria-hidden="true">→</span></button>
           </div>
           <p id="issueStatus" class="summary-status" role="status" aria-live="polite">Select a ready document and role to continue.</p>
+            <progress id="issueProgress" max="100" value="0" aria-label="Risk review progress" hidden></progress>
+            <p id="issueMetrics" class="feature-description" hidden></p>
           <div class="lx-results-heading"><h3>Findings</h3><span>Ranked by severity</span></div>
           <div id="issueFlags" class="issue-flags" aria-live="polite"></div>
             <details class="extracted-values lx-extracted-values"><summary>View extracted clause values</summary><div id="extractedValues" class="lx-extracted-list">No values extracted yet.</div></details>

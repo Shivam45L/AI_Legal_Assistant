@@ -300,6 +300,8 @@ def review_document_issues_task(self) -> dict[str, Any]:
         _set_task_record(task_id, "SUCCESS")
         return {"status": "Success"}
     except Exception as exc:
+        if rag_pipeline.is_temporary_review_error(exc) and self.request.retries < 2:
+            raise self.retry(countdown=15 * (self.request.retries + 1), max_retries=2)
         try:
             document_id, user_id, perspective = _job_arguments(self, {"risk_review"})
             error_handler = lambda msg: mark_issue_error(document_id, user_id, perspective, msg)

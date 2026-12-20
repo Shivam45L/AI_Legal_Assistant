@@ -38,6 +38,8 @@ const summaryPoints = document.querySelector("#summaryPoints");
 const perspectiveInput = document.querySelector("#perspective");
 const analyzeIssuesButton = document.querySelector("#analyzeIssuesButton");
 const issueStatus = document.querySelector("#issueStatus");
+const issueProgress = document.querySelector("#issueProgress");
+const issueMetrics = document.querySelector("#issueMetrics");
 const issueFlags = document.querySelector("#issueFlags");
 const extractedValues = document.querySelector("#extractedValues");
 const compareDocumentA = document.querySelector("#compareDocumentA");
@@ -1431,6 +1433,7 @@ compareButton.addEventListener("click", async () => {
 });
 
 function renderIssueAnalysis(state) {
+  showIssueProgress(state);
   issueFlags.replaceChildren();
   const flags = Array.isArray(state.flags) ? state.flags : [];
   if (!flags.length) {
@@ -1499,6 +1502,17 @@ function renderIssueAnalysis(state) {
   renderExtractedValues(state.extracted_values);
 }
 
+function showIssueProgress(state) {
+  const progress = state.progress;
+  issueProgress.hidden = !progress || state.status !== "Processing";
+  issueProgress.value = progress?.percent || 0;
+  const metrics = state.metrics;
+  issueMetrics.hidden = !metrics;
+  issueMetrics.textContent = metrics
+    ? `Processing time: ${Number(metrics.seconds || 0).toFixed(1)}s · API calls: ${metrics.api_calls || 0} · Retries: ${metrics.retries || 0} · Failures: ${metrics.failures || 0}`
+    : "";
+}
+
 function renderExtractedValues(records) {
   extractedValues.replaceChildren();
   if (!Array.isArray(records) || !records.length) {
@@ -1553,7 +1567,11 @@ async function pollIssueAnalysis() {
     const response = await apiFetch(url);
     const state = await response.json();
     if (!response.ok) throw new Error(state.detail || "Could not read issue analysis status");
-    issueStatus.textContent = state.status === "Processing" ? "Reviewing clauses…" :
+    showIssueProgress(state);
+    issueStatus.textContent = state.status === "Processing"
+      ? (state.progress?.total
+        ? `${state.progress.completed} of ${state.progress.total} clauses reviewed · ${state.progress.percent}%`
+        : "Reviewing clauses…") :
       state.status === "Ready" ? `${state.flags.length} issue(s) found for the ${perspective} perspective.` :
       state.status === "Error" ? (state.error || "The risk review could not be completed. Please try again.") : "Preparing issue analysis…";
     if (state.status === "Ready") {
@@ -1581,6 +1599,7 @@ document.querySelectorAll(".lx-perspective-option").forEach(button => {
 });
 
 perspectiveInput.addEventListener("change", () => {
+  showIssueProgress({});
   syncPerspectiveToggle();
   saveSetting("lexai.perspective", perspectiveInput.value);
   issueFlags.replaceChildren();
