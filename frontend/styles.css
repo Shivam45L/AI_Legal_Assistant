@@ -545,3 +545,37 @@ h1, .auth-story h1 { margin: 5px 0 8px; font-family: var(--serif); font-size: cl
 .lx-extracted-card dt {
   color: var(--muted);
 }
+
+.lx-email-dialog {
+  width: min(570px, calc(100% - 28px));
+  max-height: 90vh;
+  overflow: auto;
+  padding: 22px;
+}
+
+.lx-email-dialog [hidden] {
+  display: none;
+}
+
+.lx-email-dialog h2 {
+  margin: 0;
+  font-family: var(--serif);
+}
+
+.lx-email-dialog form,
+.lx-email-dialog label,
+#gmailApproval {
+  display: grid;
+  gap: 8px;
+}
+
+.lx-email-dialog form {
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.lx-email-dialog textarea,
+#gmailApprovalMessage {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

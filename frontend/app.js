@@ -35,6 +35,17 @@ const conversation = document.querySelector("#conversation");
 const summarizeButton = document.querySelector("#summarizeButton");
 const summaryStatus = document.querySelector("#summaryStatus");
 const summaryPoints = document.querySelector("#summaryPoints");
+const emailSummaryButton = document.querySelector("#emailSummaryButton");
+const emailDialog = document.querySelector("#emailReportDialog");
+const emailForm = document.querySelector("#emailReportForm");
+const emailStatus = document.querySelector("#emailReportStatus");
+const emailApproval = document.querySelector("#gmailApproval");
+const emailSend = document.querySelector("#sendEmailReport");
+const gmailConnect = document.querySelector("#connectGmailLink");
+let emailDocumentId = null;
+let emailFingerprint = null;
+let emailDeliveryId = null;
+let emailPolling = false;
 const perspectiveInput = document.querySelector("#perspective");
 const analyzeIssuesButton = document.querySelector("#analyzeIssuesButton");
 const issueStatus = document.querySelector("#issueStatus");
@@ -794,6 +805,7 @@ function selectDocument(item) {
   setStatus(item.status);
   summaryStatus.textContent = "Summarize this selected document when ready.";
   summaryPoints.replaceChildren();
+  emailSummaryButton.disabled = true;
   issueFlags.replaceChildren();
   extractedValues.textContent = "No values extracted yet.";
   issueStatus.textContent = "Choose Client or Vendor, then review risks.";
@@ -1655,6 +1667,7 @@ function pageOnlyUrl(path, page) {
 
 function renderSummary(points) {
   summaryPoints.replaceChildren();
+  emailSummaryButton.disabled = !Array.isArray(points) || !points.length;
   if (!Array.isArray(points) || !points.length) {
     const empty = document.createElement("p");
     empty.className = "lx-summary-empty";
@@ -1716,6 +1729,7 @@ summarizeButton.addEventListener("click", async () => {
   summarizeButton.disabled = true;
   summaryStatus.textContent = "Starting clause summaries…";
   summaryPoints.replaceChildren();
+  emailSummaryButton.disabled = true;
   try {
     const response = await apiFetch(`/documents/${activeDocumentId}/summary`, { method: "POST" });
     const state = await response.json();
@@ -2132,6 +2146,143 @@ logoutButton.addEventListener("click", async () => {
     await fetch("/auth/logout", { method: "POST" });
   } catch { /* navigate to login even if the logout request cannot connect */ }
   window.location.replace("/login");
+});
+
+async function gmailRequest(url, options) {
+  const response = await apiFetch(url, options);
+  const data = await response.json();
+  if (!response.ok) {
+    const error = new Error(typeof data.detail === "string" ? data.detail : "Gmail request failed.");
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function emailJson(data) {
+  return { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) };
+}
+
+async function pollEmailDelivery() {
+  if (emailPolling) return;
+  emailPolling = true;
+  emailForm.hidden = true;
+  emailApproval.hidden = true;
+  try {
+    while (emailDeliveryId) {
+      const state = await gmailRequest("/gmail/deliveries/" + emailDeliveryId);
+      if (state.status === "AwaitingApproval") {
+        emailStatus.textContent = "Google requires approval for this email.";
+        document.querySelector("#gmailApprovalMessage").textContent = state.approval.message;
+        document.querySelector("#gmailApprovalQuestion").textContent = state.approval.question;
+        emailApproval.hidden = false;
+        return;
+      }
+      if (["Sent", "Failed", "Cancelled", "Unknown"].includes(state.status)) {
+        emailStatus.textContent = {
+          Sent: "Email sent.", Failed: "Email could not be sent. Check your Gmail connection and permissions.",
+          Cancelled: "Email cancelled.", Unknown: "Delivery is uncertain. Check Gmail Sent before sending again."
+        }[state.status];
+        if (state.status !== "Unknown") {
+          sessionStorage.removeItem("jurisai.email." + emailDocumentId);
+          emailDeliveryId = null;
+        }
+        return;
+      }
+      emailStatus.textContent = "Sending email…";
+      await new Promise(resolve => setTimeout(resolve, 1500));
+    }
+  } catch (error) {
+    emailStatus.textContent = error.message + " Check delivery status before sending again.";
+  } finally {
+    emailPolling = false;
+  }
+}
+
+emailSummaryButton.addEventListener("click", async () => {
+  if (!activeDocumentId) return;
+  emailDocumentId = activeDocumentId;
+  emailFingerprint = null;
+  emailDeliveryId = sessionStorage.getItem("jurisai.email." + emailDocumentId);
+  emailForm.hidden = false;
+  emailApproval.hidden = true;
+  gmailConnect.hidden = true;
+  emailSend.disabled = true;
+  emailStatus.textContent = "Loading Gmail connection and summary…";
+  emailDialog.showModal();
+  if (emailDeliveryId) {
+    await pollEmailDelivery();
+    return;
+  }
+  try {
+    const [connection, preview] = await Promise.all([
+      gmailRequest("/gmail/status"), gmailRequest("/gmail/reports/" + emailDocumentId + "/preview")
+    ]);
+    emailFingerprint = preview.fingerprint;
+    document.querySelector("#emailSubject").value = preview.subject;
+    document.querySelector("#emailBody").value = preview.body;
+    gmailConnect.hidden = connection.connected;
+    emailSend.disabled = !connection.connected;
+    emailStatus.textContent = connection.connected ? "Review the recipient and summary before sending." : "Connect your Gmail account to send.";
+  } catch (error) {
+    emailStatus.textContent = error.message;
+  }
+});
+
+emailForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!emailFingerprint || emailDeliveryId) return;
+  emailSend.disabled = true;
+  emailDeliveryId = crypto.randomUUID();
+  sessionStorage.setItem("jurisai.email." + emailDocumentId, emailDeliveryId);
+  try {
+    await gmailRequest("/gmail/reports/" + emailDocumentId + "/send", emailJson({
+      delivery_id: emailDeliveryId, recipient: document.querySelector("#emailRecipient").value,
+      subject: document.querySelector("#emailSubject").value, fingerprint: emailFingerprint, confirmed: true
+    }));
+    await pollEmailDelivery();
+  } catch (error) {
+    if (error.status >= 400 && error.status < 500) {
+      sessionStorage.removeItem("jurisai.email." + emailDocumentId);
+      emailDeliveryId = null;
+      emailSend.disabled = false;
+      emailStatus.textContent = error.message;
+    } else {
+      emailStatus.textContent = error.message + " Reopen the dialog to check delivery status.";
+      emailForm.hidden = true;
+    }
+  }
+});
+
+async function respondToGmail(allow) {
+  if (!emailDeliveryId) return;
+  document.querySelector("#allowGmail").disabled = true;
+  document.querySelector("#denyGmail").disabled = true;
+  try {
+    await gmailRequest("/gmail/deliveries/" + emailDeliveryId + "/approval", emailJson({ allow }));
+    await pollEmailDelivery();
+  } catch (error) {
+    emailStatus.textContent = error.message;
+  } finally {
+    document.querySelector("#allowGmail").disabled = false;
+    document.querySelector("#denyGmail").disabled = false;
+  }
+}
+
+document.querySelector("#allowGmail").addEventListener("click", () => respondToGmail(true));
+document.querySelector("#denyGmail").addEventListener("click", () => respondToGmail(false));
+document.querySelector("#closeEmailReport").addEventListener("click", () => {
+  if (!emailPolling) emailDialog.close();
+});
+emailDialog.addEventListener("cancel", event => {
+  if (emailPolling) event.preventDefault();
+});
+emailDialog.addEventListener("close", () => {
+  if (emailDeliveryId && !emailPolling && emailApproval.hidden && emailStatus.textContent.includes("uncertain")) {
+    if (confirm("Have you checked Gmail Sent? Clear this delivery record in the browser to start a new email?")) {
+      sessionStorage.removeItem("jurisai.email." + emailDocumentId);
+    }
+  }
 });
 
 initializePage();

@@ -4,17 +4,20 @@ from contextlib import asynccontextmanager
 import os
 from pathlib import Path
 from typing import Annotated
+from typing import Literal
+from urllib.parse import urlsplit
 import uuid
 
-from fastapi import Body, Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import BackgroundTasks, Body, Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr, Field
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from . import auth, cache_service, rag_pipeline, redis_client, tasks as celery_tasks
+from . import gmail_auth, gmail_service
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
@@ -24,6 +27,8 @@ async def lifespan(_: FastAPI):
     try:
         # Q&A embeds queries in the API process; Celery workers load their own model for ingestion.
         rag_pipeline.initialize(load_embedding_model=True)
+        gmail_auth.GmailConnection.__table__.create(rag_pipeline.engine, checkfirst=True)
+        gmail_service.GmailDelivery.__table__.create(rag_pipeline.engine, checkfirst=True)
         yield
     finally:
         await redis_client.close_redis_client()
@@ -536,3 +541,115 @@ def original_pdf_page(
         media_type="application/pdf",
         headers={"Content-Disposition": 'inline; filename="source-page.pdf"'},
     )
+
+
+def require_gmail_origin(request: Request) -> None:
+    try:
+        _, _, redirect, _ = gmail_auth.settings()
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(503, "Gmail OAuth is not configured.") from exc
+    url = urlsplit(redirect)
+    if request.headers.get("origin") != f"{url.scheme}://{url.netloc}":
+        raise HTTPException(403, "Invalid request origin.")
+
+
+@app.get("/gmail/connect")
+def gmail_connect(user_id: Annotated[str, Depends(current_user_id)]):
+    try:
+        url, state = gmail_auth.authorization_url(user_id)
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(503, "Gmail OAuth is not configured.") from exc
+    response = RedirectResponse(url, status_code=303)
+    response.set_cookie(gmail_auth.STATE_COOKIE, state, max_age=600, httponly=True,
+                        secure=COOKIE_SECURE, samesite="lax", path="/gmail/callback")
+    return response
+
+
+@app.get("/gmail/callback")
+async def gmail_callback(request: Request, user_id: Annotated[str, Depends(current_user_id)],
+                         code: str = "", state: str = ""):
+    cookie = request.cookies.get(gmail_auth.STATE_COOKIE, "")
+    try:
+        if not code or not state or not cookie:
+            raise ValueError("Authorization cancelled.")
+        await gmail_auth.exchange_code(code, state, cookie, user_id)
+        response = RedirectResponse("/document-analysis?gmail=connected", status_code=303)
+    except Exception:
+        response = RedirectResponse("/document-analysis?gmail=error", status_code=303)
+    response.delete_cookie(gmail_auth.STATE_COOKIE, path="/gmail/callback")
+    return response
+
+
+@app.get("/gmail/status")
+def gmail_status(user_id: Annotated[str, Depends(current_user_id)]):
+    return {"connected": gmail_auth.connected(user_id)}
+
+
+@app.post("/gmail/disconnect")
+def gmail_disconnect(request: Request, user_id: Annotated[str, Depends(current_user_id)]):
+    require_gmail_origin(request)
+    gmail_auth.disconnect(user_id)
+    return {"connected": False}
+
+
+class EmailReportRequest(BaseModel):
+    delivery_id: uuid.UUID
+    recipient: EmailStr
+    subject: str = Field(min_length=1, max_length=200, pattern=r"^[^\r\n]+$")
+    fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+    confirmed: Literal[True]
+
+
+class EmailApprovalRequest(BaseModel):
+    allow: bool
+
+
+@app.get("/gmail/reports/{document_id}/preview")
+def gmail_report_preview(document_id: uuid.UUID, user_id: Annotated[str, Depends(current_user_id)]):
+    try:
+        return gmail_service.report_preview(document_id, user_id)
+    except rag_pipeline.DocumentNotFound as exc:
+        raise HTTPException(404, "Document not found.") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/gmail/reports/{document_id}/send", status_code=202)
+def gmail_send(document_id: uuid.UUID, payload: EmailReportRequest, request: Request,
+               background: BackgroundTasks, user_id: Annotated[str, Depends(current_user_id)]):
+    require_gmail_origin(request)
+    if not gmail_auth.connected(user_id):
+        raise HTTPException(409, "Connect Gmail first.")
+    try:
+        created = gmail_service.create_delivery(
+            payload.delivery_id, document_id, user_id, str(payload.recipient),
+            payload.subject, payload.fingerprint,
+        )
+    except rag_pipeline.DocumentNotFound as exc:
+        raise HTTPException(404, "Document not found.") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if created:
+        background.add_task(gmail_service.run_delivery, payload.delivery_id, user_id)
+    return {"delivery_id": str(payload.delivery_id)}
+
+
+@app.get("/gmail/deliveries/{delivery_id}")
+def gmail_delivery_status(delivery_id: uuid.UUID, user_id: Annotated[str, Depends(current_user_id)]):
+    try:
+        return gmail_service.delivery_status(delivery_id, user_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.post("/gmail/deliveries/{delivery_id}/approval", status_code=202)
+def gmail_approval(delivery_id: uuid.UUID, payload: EmailApprovalRequest, request: Request,
+                   background: BackgroundTasks, user_id: Annotated[str, Depends(current_user_id)]):
+    require_gmail_origin(request)
+    try:
+        gmail_service.claim_approval(delivery_id, user_id, payload.allow)
+    except (ValueError, rag_pipeline.DocumentNotFound) as exc:
+        raise HTTPException(409, "Email approval is no longer available.") from exc
+    if payload.allow:
+        background.add_task(gmail_service.run_delivery, delivery_id, user_id, True)
+    return {"delivery_id": str(delivery_id)}

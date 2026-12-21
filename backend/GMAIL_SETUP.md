@@ -1,0 +1,37 @@
+# Emailing a summary with Gmail
+
+JurisAI sends saved Document Analysis summaries using Google's remote Gmail MCP server. Existing LangChain/Groq summaries are reused. No additional model call is needed.
+
+## Configure Google
+
+1. Create or select a Google Cloud project. Follow [Google's Gmail MCP setup guide](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server) to enable the Gmail API and Gmail MCP service.
+2. Create a Web application OAuth client in Google Auth Platform. Select **Use this client for an AI-powered agent**. Configure the consent screen and test users if the app is in testing.
+3. Add `http://127.0.0.1:8000/gmail/callback` as an authorized redirect URI for local development. Use your exact public HTTPS origin in deployment.
+4. Add the following to your private `.env` using your own credentials.
+
+```dotenv
+GOOGLE_GMAIL_CLIENT_ID=your-client-id
+GOOGLE_GMAIL_CLIENT_SECRET=your-client-secret
+GOOGLE_GMAIL_REDIRECT_URI=http://127.0.0.1:8000/gmail/callback
+GMAIL_TOKEN_ENCRYPTION_KEY=your-fernet-key
+COOKIE_SECURE=false
+```
+
+Generate a Fernet key once with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Keep it private and stable across restarts and replicas. Changing it invalidates stored connections. Use secure cookies and HTTPS in production.
+
+## Run
+
+Install dependencies with `python -m pip install -r requirements.txt` and restart FastAPI with `python -m uvicorn backend.main:app --reload --no-access-log` from the project root. The API creates the two Gmail tables at startup; its database account needs table creation permission. Disable or redact callback query strings in any reverse-proxy logs because they contain OAuth authorization codes.
+
+Generate a summary, choose **Email report**, connect Gmail, review the recipient and preview, and choose **Send email**. If Google requests approval, review its prompt and choose **Allow once** or **Don't allow**.
+
+The Gmail connection is separate from the JurisAI login. The refresh token and pending email payload are encrypted in PostgreSQL. Disconnect via the authenticated `POST /gmail/disconnect` endpoint from the same origin. To revoke Google's grant, also remove the app in your Google Account settings.
+
+## Troubleshooting
+
+- Use the same hostname as the configured redirect URI. `localhost` and `127.0.0.1` are different origins.
+- Check the OAuth client is marked for AI agents and the Gmail MCP service is enabled.
+- If Google omits a refresh token, revoke the old grant and connect again.
+- Organization policy can block sending or require approval. JurisAI does not override it.
+- If delivery is **Unknown**, check Gmail Sent before trying again. A network timeout can occur after Gmail accepts a message. Pending requests can also be interrupted by an API restart.
+- Google can require OAuth verification for multi-user deployments. Follow Google's current user-data and scope requirements.

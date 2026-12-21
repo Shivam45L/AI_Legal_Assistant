@@ -126,8 +126,27 @@
             <button id="summarizeButton" class="button button-primary" type="button" disabled>Summarize clauses <span aria-hidden="true">→</span></button>
           </div>
           <p id="summaryStatus" class="summary-status" role="status" aria-live="polite">Select a ready document first.</p>
+            <button id="emailSummaryButton" class="button button-quiet" type="button" disabled>Email report</button>
           <div id="summaryPoints" class="summary-points" aria-live="polite"></div>
         </article>
+          <dialog id="emailReportDialog" class="search-dialog lx-email-dialog" aria-labelledby="emailReportTitle">
+            <h2 id="emailReportTitle">Email summary</h2>
+            <p id="emailReportStatus" role="status" aria-live="polite"></p>
+            <a id="connectGmailLink" class="button button-quiet" href="/gmail/connect" hidden>Connect Gmail</a>
+            <form id="emailReportForm">
+              <label>Recipient<input id="emailRecipient" class="text-input" type="email" required></label>
+              <label>Subject<input id="emailSubject" class="text-input" maxlength="200" required></label>
+              <label>Report preview<textarea id="emailBody" class="text-input" rows="8" readonly></textarea></label>
+              <button id="sendEmailReport" class="button button-primary" type="submit" disabled>Send email</button>
+            </form>
+            <div id="gmailApproval" hidden>
+              <p id="gmailApprovalMessage"></p>
+              <p id="gmailApprovalQuestion"></p>
+              <button id="allowGmail" class="button button-primary" type="button">Allow once</button>
+              <button id="denyGmail" class="button button-quiet" type="button">Don't allow</button>
+            </div>
+            <button id="closeEmailReport" class="button button-quiet" type="button">Close</button>
+          </dialog>
       </section>
 
       <section id="assistantPage" class="page-view lx-page-view">

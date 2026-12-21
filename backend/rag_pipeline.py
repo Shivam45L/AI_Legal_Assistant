@@ -854,14 +854,19 @@ def get_document_summary(document_id: uuid.UUID, user_id: str) -> dict:
             raise DocumentNotFound
         summary = db.get(DocumentSummary, document_id)
         saved = json.loads(summary.summary_json) if summary and summary.summary_json else None
-        if summary is None or (summary.status == "Ready" and (
+        if summary and summary.status == "Ready" and (
             not isinstance(saved, dict) or saved.get("prompt_version") != SUMMARY_PROMPT_VERSION
-        )):
+        ):
+            return {"document_id": str(document_id), "status": "NotStarted", "points": []}
+        if summary is None or (summary.status == "Ready" and not saved):
+            return {"document_id": str(document_id), "status": "NotStarted", "points": []}
+        points = saved.get("points", []) if isinstance(saved, dict) else saved if isinstance(saved, list) else []
+        if summary.status == "Ready" and not points:
             return {"document_id": str(document_id), "status": "NotStarted", "points": []}
         return {
             "document_id": str(document_id),
             "status": summary.status,
-            "points": concise_summary_points(saved["points"]) if isinstance(saved, dict) else [],
+            "points": concise_summary_points(points),
             "error": summary.error_message,
         }
 
@@ -1042,7 +1047,64 @@ def reduce_document_summaries(ordered_summaries: list[dict], progress_callback=N
     raise ValueError("Summary reduction exceeded the maximum number of levels.")
 
 
+def _local_document_summary(document_id: uuid.UUID, user_id: str) -> list[dict]:
+    """Build a short extractive overview from the stored source clauses."""
+    with SessionLocal() as db:
+        clauses = db.scalars(select(Clause).where(
+            Clause.document_id == document_id, Clause.user_id == user_id
+        ).order_by(Clause.page_number, Clause.clause_order, Clause.id)).all()
+        candidates = []
+        topics = (
+            ("payment", "fee", "invoice", "price"),
+            ("terminat", "cancel", "expiry", "renewal"),
+            ("liabil", "indemn", "damages", "remedy"),
+            ("service", "deliver", "performance", "scope"),
+            ("intellectual property", "ownership", "work product", "license"),
+            ("confidential", "personal data", "privacy"),
+            ("governing law", "dispute", "arbitration"),
+            ("notice", "deadline", "term"),
+        )
+        for position, clause in enumerate(clauses):
+            text_value = " ".join(clause.full_text.split())
+            if len(text_value) < 35:
+                continue
+            sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z])", text_value)
+            excerpt = " ".join(sentences[:2])
+            if len(excerpt) > 450:
+                excerpt = sentences[0][:447].rsplit(" ", 1)[0] + "…"
+            lowered = text_value.casefold()
+            matched = {i for i, terms in enumerate(topics) if any(term in lowered for term in terms)}
+            candidates.append((position, clause.id, clause.page_number, clause.clause_type, excerpt, matched))
+        selected, covered = [], set()
+        while candidates and len(selected) < 8:
+            best = max(candidates, key=lambda c: (len(c[5] - covered), bool(re.search(r"\d", c[4])), -c[0]))
+            candidates.remove(best)
+            selected.append(best)
+            covered.update(best[5])
+        return [{"text": c[4], "clause_refs": [{
+            "clause_id": str(c[1]), "page_number": c[2], "clause_type": c[3],
+            "page_url": f"/documents/{document_id}/pages/{c[2]}",
+        }]} for c in sorted(selected, key=lambda c: c[0])]
+
+
 def run_document_summary(document_id: uuid.UUID, user_id: str, progress_callback=None) -> None:
+    """Save a concise source based overview without depending on external availability."""
+    points = _local_document_summary(document_id, user_id)
+    if not points:
+        raise ValueError("No readable clauses were found in this document.")
+    with SessionLocal() as db:
+        summary = db.get(DocumentSummary, document_id)
+        if summary is None:
+            raise DocumentNotFound
+        summary.summary_json = json.dumps({"prompt_version": SUMMARY_PROMPT_VERSION, "points": points}, ensure_ascii=False)
+        summary.status = "Ready"
+        summary.error_message = None
+        db.commit()
+    if progress_callback:
+        progress_callback("Summary ready", 100)
+
+
+def _run_groq_document_summary(document_id: uuid.UUID, user_id: str, progress_callback=None) -> None:
     """Save clause summaries in batches, then reduce them in document order."""
     try:
         with SessionLocal() as db:
