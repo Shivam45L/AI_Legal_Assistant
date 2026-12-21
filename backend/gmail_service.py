@@ -1,19 +1,15 @@
 """Send an explicitly approved saved summary through Google's Gmail MCP server."""
 
 import hashlib
-import json
 import uuid
 from datetime import datetime, timezone
 
-import httpx
 from sqlalchemy import DateTime, String, Text, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column
 
-from . import gmail_auth, gmail_mcp_client, rag_pipeline
+from . import gmail_agent, gmail_auth, rag_pipeline
 
-GMAIL_MCP_URL = gmail_auth.MCP_URL
-PROTOCOL_VERSION = "2026-07-28"
 
 
 class GmailDelivery(rag_pipeline.Base):
@@ -48,7 +44,9 @@ def create_delivery(delivery_id: uuid.UUID, document_id: uuid.UUID, identifier: 
     preview = report_preview(document_id, identifier)
     if preview["fingerprint"] != fingerprint:
         raise ValueError("The summary changed. Open the preview again.")
-    payload = {"to": [recipient], "subject": subject, "body": preview["body"]}
+    payload = gmail_agent.EmailArguments.model_validate(
+        {"to": [recipient], "subject": subject, "body": preview["body"]}
+    ).model_dump()
     with rag_pipeline.SessionLocal() as db:
         existing = db.get(GmailDelivery, delivery_id)
         if existing:
@@ -74,7 +72,10 @@ def delivery_status(delivery_id: uuid.UUID, identifier: str) -> dict:
             raise LookupError("Email request not found.")
         result = {"delivery_id": str(row.id), "status": row.status}
         if row.status == "AwaitingApproval":
-            result["approval"] = gmail_auth.unseal(row.encrypted_payload)["approval"]
+            approval = gmail_auth.unseal(row.encrypted_payload)["approval"]
+            result["approval"] = {key: approval[key] for key in ("message", "question")}
+        elif row.status in ("Failed", "Unknown"):
+            result["error"] = gmail_auth.unseal(row.encrypted_payload).get("error") or "Gmail action failed."
         return result
 
 
@@ -91,24 +92,6 @@ def claim_approval(delivery_id: uuid.UUID, identifier: str, allow: bool) -> None
         db.commit()
 
 
-async def _rpc(client: httpx.AsyncClient, token: str, params: dict) -> dict:
-    meta = {
-        "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
-        "io.modelcontextprotocol/clientInfo": {"name": "JurisAI", "version": "1.0"},
-        "io.modelcontextprotocol/clientCapabilities": {"elicitation": {"form": {}}},
-    }
-    response = await client.post(GMAIL_MCP_URL, headers={
-        "Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream",
-        "MCP-Protocol-Version": PROTOCOL_VERSION, "Accept-Language": "en",
-    }, json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-             "params": {"name": "send_message", **params, "_meta": meta}})
-    response.raise_for_status()
-    if "text/event-stream" in response.headers.get("content-type", ""):
-        messages = [json.loads(line[5:].strip()) for line in response.text.splitlines()
-                    if line.startswith("data:") and line[5:].strip()]
-        return next(message for message in messages if message.get("id") == 1)
-    return response.json()
-
 
 async def run_delivery(delivery_id: uuid.UUID, identifier: str, approved: bool = False) -> None:
     with rag_pipeline.SessionLocal() as db:
@@ -121,45 +104,25 @@ async def run_delivery(delivery_id: uuid.UUID, identifier: str, approved: bool =
         document_id = row.document_id
         row.status = "Working"
         db.commit()
-    status = "Failed"
+
     try:
         rag_pipeline.get_document_summary(document_id, identifier)
-        token = await gmail_auth.access_token(identifier)
-        if not approved:
-            # FastMCP discovers the official tool. Google uses stateless elicitation
-            # for the send call, handled below so approval can survive an HTTP request.
-            await gmail_mcp_client.discover_tools(identifier)
-        params = {"arguments": payload["arguments"]}
-        if approved:
-            params["requestState"] = payload["request_state"]
-            params["inputResponses"] = {"approval_choice": {
-                "action": "accept", "content": {"approval_choice": "ALLOW_ONCE"}
-            }}
-        async with httpx.AsyncClient(timeout=45) as client:
-            # A timeout after submitting may mean the message was sent.
-            status = "Unknown"
-            response = await _rpc(client, token, params)
-        result = response.get("result", {})
-        if result.get("resultType") == "input_required":
-            request = result.get("inputRequests", {}).get("approval_choice", {}).get("params", {})
-            field = request.get("requestedSchema", {}).get("properties", {}).get("approval_choice", {})
-            if approved or "ALLOW_ONCE" not in field.get("enum", []) or not result.get("requestState"):
-                status = "Failed"
-            else:
-                payload["request_state"] = result["requestState"]
-                payload["approval"] = {"message": request.get("message", "Confirm sending this email."),
-                                       "question": field.get("title", "Allow once?")}
-                status = "AwaitingApproval"
-        elif "error" in response or result.get("isError") or not result:
-            status = "Failed"
+        challenge = payload.get("approval") if approved else None
+        if approved and not (challenge and challenge.get("digest")):
+            result = {"status": "Failed"}
         else:
-            status = "Sent"
+            result = await gmail_agent.send_approved_email(identifier, payload["arguments"], challenge)
     except Exception:
-        # Never log tokens or report content, and never automatically repeat a send.
-        pass
+        result = {"status": "Failed"}
+
     with rag_pipeline.SessionLocal() as db:
         row = db.get(GmailDelivery, delivery_id)
         if row:
-            row.status = status
-            row.encrypted_payload = gmail_auth.seal(payload if status == "AwaitingApproval" else {})
+            row.status = result["status"]
+            if row.status == "AwaitingApproval":
+                payload["approval"] = result["approval"]
+                saved = payload
+            else:
+                saved = {"error": result.get("error", "")}
+            row.encrypted_payload = gmail_auth.seal(saved)
             db.commit()

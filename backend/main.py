@@ -11,7 +11,7 @@ import uuid
 from fastapi import BackgroundTasks, Body, Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -605,7 +605,7 @@ def gmail_disconnect(request: Request, user_id: Annotated[str, Depends(current_u
 
 class EmailReportRequest(BaseModel):
     delivery_id: uuid.UUID
-    recipient: EmailStr
+    recipient: str = Field(min_length=1, max_length=254)
     subject: str = Field(min_length=1, max_length=200, pattern=r"^[^\r\n]+$")
     fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
     confirmed: Literal[True]

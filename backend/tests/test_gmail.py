@@ -55,22 +55,6 @@ class GmailTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 self.service.report_preview(uuid.UUID(int=1), "alice")
 
-    async def test_rpc_preserves_approval_binding(self):
-        captured = []
-        def handler(request):
-            import json
-            captured.append(json.loads(request.content))
-            return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1,
-                                             "result": {"resultType": "complete"}})
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            await self.service._rpc(client, "token", {
-                "arguments": {"to": ["a@example.com"], "subject": "Report", "body": "Text"},
-                "requestState": "opaque",
-                "inputResponses": {"approval_choice": {"action": "accept", "content": {"approval_choice": "ALLOW_ONCE"}}},
-            })
-        self.assertEqual(captured[0]["params"]["requestState"], "opaque")
-        self.assertEqual(captured[0]["params"]["name"], "send_message")
-
     def test_token_storage_is_encrypted(self):
         encrypted = self.auth.seal({"refresh_token": "secret-token"})
         self.assertNotIn("secret-token", encrypted)

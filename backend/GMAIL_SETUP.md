@@ -2,6 +2,16 @@
 
 JurisAI sends saved Document Analysis summaries using Google's remote Gmail MCP server. Existing LangChain/Groq summaries are reused. No additional model call is needed.
 
+The Gmail agent uses LangChain's MCP adapter and registers only the official
+`send_message` tool. A local deterministic model supplies the approved values.
+The tool guard checks the recipient, subject and body against the saved
+approval before invocation. Email content is not sent to Groq.
+
+The authenticated send endpoint requires the user's confirmation. If Google
+requests another approval, JurisAI pauses and shows the prompt. Only a matching
+previously approved prompt can be accepted on the next attempt. A timeout or
+uncertain tool result is marked **Unknown**. Check Gmail Sent before retrying.
+
 ## Configure Google
 
 1. Create or select a Google Cloud project. Follow [Google's Gmail MCP setup guide](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server) to enable the Gmail API and Gmail MCP service.
