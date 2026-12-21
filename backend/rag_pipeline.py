@@ -74,7 +74,7 @@ TESSERACT_CMD = os.getenv("TESSERACT_CMD", "").strip()
 if TESSERACT_CMD:
     pytesseract.pytesseract.tesseract_cmd = TESSERACT_CMD
 
-engine = create_engine(DATABASE_URL)
+engine = create_engine(DATABASE_URL, hide_parameters=True)
 SessionLocal = sessionmaker(engine, expire_on_commit=False)
 logger = logging.getLogger(__name__)
 llm = ChatGroq(model=LLM_MODEL, groq_api_key=GROQ_API_KEY, max_retries=0)

@@ -25,6 +25,35 @@ class GmailDelivery(rag_pipeline.Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
+def email_fingerprint(arguments: dict) -> str:
+    return hashlib.sha256(json.dumps(
+        arguments, sort_keys=True, ensure_ascii=False
+    ).encode()).hexdigest()
+
+
+def open_delivery(row: GmailDelivery, identifier: str) -> dict:
+    """Reject copied ciphertext belonging to another user or request."""
+    payload = gmail_auth.unseal(row.encrypted_payload)
+    if (row.identifier != identifier or payload.get("identifier") != identifier
+            or payload.get("delivery_id") != str(row.id)):
+        raise ValueError("Invalid email request.")
+    return payload
+
+
+def seal_delivery(payload: dict, identifier: str, delivery_id: uuid.UUID) -> str:
+    return gmail_auth.seal({**payload, "identifier": identifier, "delivery_id": str(delivery_id)})
+
+
+def matching_delivery(row, identifier: str, document_id, fingerprint: str) -> bool:
+    if row.identifier != identifier or row.document_id != document_id:
+        return False
+    try:
+        saved = open_delivery(row, identifier)
+    except ValueError:
+        return False
+    return secrets.compare_digest(saved.get("request_fingerprint", ""), fingerprint)
+
+
 def report_preview(document_id: uuid.UUID, identifier: str) -> dict:
     summary = rag_pipeline.get_document_summary(document_id, identifier)
     if summary["status"] != "Ready" or not summary["points"]:
@@ -49,53 +78,51 @@ def create_delivery(delivery_id: uuid.UUID, document_id: uuid.UUID, identifier: 
     payload = gmail_agent.EmailArguments.model_validate(
         {"to": [recipient], "subject": subject, "body": preview["body"]}
     ).model_dump()
+    fingerprint = email_fingerprint(payload)
     with rag_pipeline.SessionLocal() as db:
         existing = db.get(GmailDelivery, delivery_id)
         if existing:
-            if existing.identifier != identifier or existing.document_id != document_id:
-                raise ValueError("Invalid delivery ID.")
-            return False
+            if matching_delivery(existing, identifier, document_id, fingerprint):
+                return False
+            raise ValueError("Request ID is unavailable or belongs to a different email.")
         db.add(GmailDelivery(id=delivery_id, identifier=identifier, document_id=document_id,
-                             status="Pending", encrypted_payload=gmail_auth.seal({"arguments": payload})))
+                             status="Pending", encrypted_payload=seal_delivery({
+                                 "arguments": payload, "request_fingerprint": fingerprint,
+                             }, identifier, delivery_id)))
         try:
             db.commit()
         except IntegrityError:
             db.rollback()
-            raise ValueError("Delivery already exists. Check its status.")
+            existing = db.get(GmailDelivery, delivery_id)
+            if existing and matching_delivery(existing, identifier, document_id, fingerprint):
+                return False
+            raise ValueError("Request ID is unavailable or belongs to a different email.")
     return True
 
 
 def create_email_delivery(request_id: uuid.UUID, identifier: str, arguments: dict) -> bool:
     """Save an approved standalone email once. Return False for an identical retry."""
     payload = gmail_agent.EmailArguments.model_validate(arguments).model_dump()
-    fingerprint = hashlib.sha256(json.dumps(
-        payload, sort_keys=True, ensure_ascii=False
-    ).encode()).hexdigest()
-
-    def matches(existing) -> bool:
-        if existing.identifier != identifier or existing.document_id is not None:
-            return False
-        saved = gmail_auth.unseal(existing.encrypted_payload)
-        return secrets.compare_digest(saved.get("request_fingerprint", ""), fingerprint)
+    fingerprint = email_fingerprint(payload)
 
     with rag_pipeline.SessionLocal() as db:
         existing = db.get(GmailDelivery, request_id)
         if existing:
-            if matches(existing):
+            if matching_delivery(existing, identifier, None, fingerprint):
                 return False
             raise ValueError("Request ID is unavailable or belongs to a different email.")
         db.add(GmailDelivery(
             id=request_id, identifier=identifier, document_id=None, status="Pending",
-            encrypted_payload=gmail_auth.seal({
+            encrypted_payload=seal_delivery({
                 "arguments": payload, "request_fingerprint": fingerprint,
-            }),
+            }, identifier, request_id),
         ))
         try:
             db.commit()
         except IntegrityError:
             db.rollback()
             existing = db.get(GmailDelivery, request_id)
-            if existing and matches(existing):
+            if existing and matching_delivery(existing, identifier, None, fingerprint):
                 return False
             raise ValueError("Request ID is unavailable or belongs to a different email.")
     return True
@@ -110,10 +137,13 @@ def delivery_status(delivery_id: uuid.UUID, identifier: str) -> dict:
             raise LookupError("Email request not found.")
         result = {"delivery_id": str(row.id), "status": row.status}
         if row.status == "AwaitingApproval":
-            approval = gmail_auth.unseal(row.encrypted_payload)["approval"]
+            approval = open_delivery(row, identifier)["approval"]
             result["approval"] = {key: approval[key] for key in ("message", "question")}
         elif row.status in ("Failed", "Unknown"):
-            result["error"] = gmail_auth.unseal(row.encrypted_payload).get("error") or "Gmail action failed."
+            try:
+                result["error"] = open_delivery(row, identifier).get("error") or "Gmail action failed."
+            except ValueError:
+                result["error"] = "Gmail action failed."
         return result
 
 
@@ -139,7 +169,19 @@ async def run_delivery(delivery_id: uuid.UUID, identifier: str, approved: bool =
         ).with_for_update())
         if not row or row.status != ("Sending" if approved else "Pending"):
             return
-        payload = gmail_auth.unseal(row.encrypted_payload)
+        try:
+            payload = open_delivery(row, identifier)
+            arguments = payload.get("arguments")
+            fingerprint = payload.get("request_fingerprint", "")
+            if not isinstance(arguments, dict) or not secrets.compare_digest(
+                email_fingerprint(arguments), fingerprint
+            ):
+                raise ValueError("Invalid email request.")
+        except ValueError:
+            row.status = "Failed"
+            row.encrypted_payload = seal_delivery({"error": "Invalid email request."}, identifier, delivery_id)
+            db.commit()
+            return
         document_id = row.document_id
         row.status = "Working"
         db.commit()
@@ -147,13 +189,18 @@ async def run_delivery(delivery_id: uuid.UUID, identifier: str, approved: bool =
     try:
         if document_id is not None:
             rag_pipeline.get_document_summary(document_id, identifier)
+    except Exception:
+        result = {"status": "Failed", "error": "Document access could not be verified."}
+    else:
         challenge = payload.get("approval") if approved else None
         if approved and not (challenge and challenge.get("digest")):
-            result = {"status": "Failed"}
+            result = {"status": "Failed", "error": "Approval is no longer available."}
         else:
-            result = await gmail_agent.send_approved_email(identifier, payload["arguments"], challenge)
-    except Exception:
-        result = {"status": "Failed"}
+            try:
+                result = await gmail_agent.send_approved_email(identifier, payload["arguments"], challenge)
+            except Exception:
+                # An unexpected error may have occurred after submission.
+                result = {"status": "Unknown", "error": "Check Gmail Sent before trying again."}
 
     with rag_pipeline.SessionLocal() as db:
         row = db.get(GmailDelivery, delivery_id)
@@ -166,5 +213,5 @@ async def run_delivery(delivery_id: uuid.UUID, identifier: str, approved: bool =
                 saved = {"error": result.get("error", "")}
                 if "request_fingerprint" in payload:
                     saved["request_fingerprint"] = payload["request_fingerprint"]
-            row.encrypted_payload = gmail_auth.seal(saved)
+            row.encrypted_payload = seal_delivery(saved, identifier, delivery_id)
             db.commit()

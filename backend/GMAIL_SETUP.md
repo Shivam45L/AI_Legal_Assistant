@@ -39,6 +39,19 @@ OAuth uses a user-bound, encrypted, short-lived state cookie and PKCE. PostgreSQ
 stores the refresh token encrypted with the Fernet key. Access tokens are
 obtained on the server when needed and are never returned to the browser.
 
+OAuth state is also stored as a hash in `gmail_oauth_states` and consumed once.
+It is bound to the current login session. Refresh tokens and delivery payloads
+are bound to their owner inside the encrypted data. Connections created before
+this binding was added must reconnect. The API creates the state table at
+startup, so its database account needs table-creation permission.
+
+Keep the Fernet key in a private secret store or local `.env`. If it is lost
+or compromised, replace it and reconnect affected accounts. Use HTTPS and
+secure cookies in deployment. Configure reverse proxies and monitoring systems
+to omit callback query strings, authorization headers and request bodies.
+The API redacts Uvicorn access-log query strings and filters third-party
+diagnostics during Gmail requests. Do not enable external request-body tracing.
+
 Generate a Fernet key once with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Keep it private and stable across restarts and replicas. Changing it invalidates stored connections. Use secure cookies and HTTPS in production.
 
 ## Run

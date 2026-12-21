@@ -19,7 +19,7 @@ from sqlalchemy import inspect, select, text
 from sqlalchemy.exc import IntegrityError
 
 from . import auth, cache_service, rag_pipeline, redis_client, tasks as celery_tasks
-from . import gmail_agent, gmail_auth, gmail_mcp_client, gmail_service
+from . import gmail_agent, gmail_auth, gmail_mcp_client, gmail_security, gmail_service
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
@@ -27,9 +27,12 @@ FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     try:
+        gmail_auth.protect_access_logs()
+        gmail_security.protect_diagnostic_logs()
         # Q&A embeds queries in the API process; Celery workers load their own model for ingestion.
         rag_pipeline.initialize(load_embedding_model=True)
         gmail_auth.GmailConnection.__table__.create(rag_pipeline.engine, checkfirst=True)
+        gmail_auth.GmailOAuthState.__table__.create(rag_pipeline.engine, checkfirst=True)
         gmail_service.GmailDelivery.__table__.create(rag_pipeline.engine, checkfirst=True)
         with rag_pipeline.engine.begin() as connection:
             columns = inspect(connection).get_columns("gmail_deliveries")
@@ -41,6 +44,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Legal PDF RAG pipeline", lifespan=lifespan)
+app.add_middleware(gmail_security.PrivateGmailMiddleware)
 app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
 
 
@@ -560,12 +564,16 @@ def require_gmail_origin(request: Request) -> None:
 
 
 @app.get("/gmail/connect")
-def gmail_connect(user_id: Annotated[str, Depends(current_user_id)]):
+def gmail_connect(request: Request, user_id: Annotated[str, Depends(current_user_id)]):
+    if request.headers.get("sec-fetch-site") not in (None, "same-origin", "none"):
+        raise HTTPException(403, "Invalid request origin.")
     try:
-        url, state = gmail_auth.authorization_url(user_id)
+        url, state = gmail_auth.start_authorization(user_id, request.cookies.get(auth.SESSION_COOKIE_NAME, ""))
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(503, "Gmail OAuth is not configured.") from exc
     response = RedirectResponse(url, status_code=303)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
     response.set_cookie(gmail_auth.STATE_COOKIE, state, max_age=600, httponly=True,
                         secure=COOKIE_SECURE, samesite="lax", path="/gmail/callback")
     return response
@@ -578,11 +586,15 @@ async def gmail_callback(request: Request, user_id: Annotated[str, Depends(curre
     try:
         if error or not code or not state or not cookie:
             raise ValueError("Authorization cancelled.")
-        await gmail_auth.exchange_code(code, state, cookie, user_id)
+        await gmail_auth.exchange_code(
+            code, state, cookie, user_id, request.cookies.get(auth.SESSION_COOKIE_NAME, "")
+        )
         response = RedirectResponse("/document-analysis?gmail=connected", status_code=303)
     except Exception:
         response = RedirectResponse("/document-analysis?gmail=error", status_code=303)
     response.delete_cookie(gmail_auth.STATE_COOKIE, path="/gmail/callback")
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
 
@@ -618,7 +630,7 @@ class EmailReportRequest(BaseModel):
 
 
 class EmailApprovalRequest(BaseModel):
-    allow: bool
+    allow: StrictBool
 
 
 @app.get("/gmail/reports/{document_id}/preview")

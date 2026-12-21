@@ -48,7 +48,7 @@ class GmailOAuthTests(unittest.IsolatedAsyncioTestCase):
     async def test_refresh_uses_encrypted_user_connection(self):
         db = MagicMock()
         db.get.return_value.encrypted_token = self.auth.seal({
-            "refresh_token": "refresh", "scope": self.auth.SCOPE,
+            "refresh_token": "refresh", "scope": self.auth.SCOPE, "identifier": "alice",
         })
         def handler(request):
             self.assertIn(b"refresh_token=refresh", request.content)
@@ -63,7 +63,7 @@ class GmailOAuthTests(unittest.IsolatedAsyncioTestCase):
     async def test_revoked_refresh_removes_connection(self):
         db = MagicMock()
         db.get.return_value.encrypted_token = self.auth.seal({
-            "refresh_token": "refresh", "scope": self.auth.SCOPE,
+            "refresh_token": "refresh", "scope": self.auth.SCOPE, "identifier": "alice",
         })
         client = httpx.AsyncClient(transport=httpx.MockTransport(
             lambda request: httpx.Response(400, json={"error": "invalid_grant"})

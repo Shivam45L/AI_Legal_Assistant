@@ -53,6 +53,7 @@ let emailPolling = false;
 let emailConnected = false;
 let emailSubmitting = false;
 let emailLoadVersion = 0;
+let emailApprovalSnapshot = null;
 const perspectiveInput = document.querySelector("#perspective");
 const analyzeIssuesButton = document.querySelector("#analyzeIssuesButton");
 const issueStatus = document.querySelector("#issueStatus");
@@ -2187,17 +2188,35 @@ function setEmailStatus(message, state = "info") {
 
 function updateEmailSend() {
   emailSend.disabled = !emailConnected || !emailFingerprint || !emailConfirmed.checked ||
-    Boolean(emailDeliveryId) || emailPolling || emailSubmitting;
+    !emailApprovalSnapshot || Boolean(emailDeliveryId) || emailPolling || emailSubmitting;
 }
 
 function resetEmailConfirmation() {
   emailConfirmed.checked = false;
+  emailApprovalSnapshot = null;
   updateEmailSend();
 }
 
-emailRecipient.addEventListener("input", resetEmailConfirmation);
+function emailValues() {
+  return { recipient: emailRecipient.value, subject: emailSubject.value, body: emailBody.value };
+}
+
+function validateEmailRecipient() {
+  const value = emailRecipient.value;
+  const valid = !value || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+  emailRecipient.setCustomValidity(valid ? "" : "Enter a valid email address.");
+  return valid;
+}
+
+emailRecipient.addEventListener("input", () => {
+  validateEmailRecipient();
+  resetEmailConfirmation();
+});
 emailSubject.addEventListener("input", resetEmailConfirmation);
-emailConfirmed.addEventListener("change", updateEmailSend);
+emailConfirmed.addEventListener("change", () => {
+  emailApprovalSnapshot = emailConfirmed.checked ? JSON.stringify(emailValues()) : null;
+  updateEmailSend();
+});
 
 async function pollEmailDelivery() {
   if (emailPolling) return;
@@ -2218,6 +2237,7 @@ async function pollEmailDelivery() {
       if (["Sent", "Failed", "Cancelled", "Unknown"].includes(state.status)) {
         emailFingerprint = null;
         emailConfirmed.checked = false;
+        emailApprovalSnapshot = null;
         const message = {
           Sent: "Email sent.", Failed: "Email could not be sent. Check your Gmail connection and permissions.",
           Cancelled: "Email cancelled.", Unknown: "Delivery is uncertain. Check Gmail Sent before sending again."
@@ -2254,6 +2274,7 @@ emailSummaryButton.addEventListener("click", async () => {
   gmailConnect.hidden = true;
   emailSend.disabled = true;
   emailRecipient.value = "";
+  emailRecipient.setCustomValidity("");
   emailSubject.value = "";
   emailBody.value = "";
   resetEmailConfirmation();
@@ -2283,6 +2304,12 @@ emailSummaryButton.addEventListener("click", async () => {
 emailForm.addEventListener("submit", async event => {
   event.preventDefault();
   if (!emailFingerprint || !emailConnected || !emailConfirmed.checked || emailDeliveryId || emailPolling) return;
+  if (!validateEmailRecipient() || !emailRecipient.reportValidity()) return;
+  if (emailApprovalSnapshot !== JSON.stringify(emailValues())) {
+    resetEmailConfirmation();
+    setEmailStatus("Review and approve the changed email before sending.", "error");
+    return;
+  }
   emailSend.disabled = true;
   emailSubmitting = true;
   emailDeliveryId = crypto.randomUUID();
@@ -2290,8 +2317,7 @@ emailForm.addEventListener("submit", async event => {
   setEmailStatus("Submitting approved email…", "loading");
   try {
     await gmailRequest("/api/email/send", emailJson({
-      request_id: emailDeliveryId, recipient: emailRecipient.value,
-      subject: emailSubject.value, body: emailBody.value, confirmed: emailConfirmed.checked
+      request_id: emailDeliveryId, ...emailValues(), confirmed: true
     }));
     await pollEmailDelivery();
   } catch (error) {

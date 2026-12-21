@@ -36,9 +36,9 @@ class GmailTests(unittest.IsolatedAsyncioTestCase):
         query = parse_qs(urlsplit(url).query)
         self.assertEqual(query["code_challenge_method"], ["S256"])
         with self.assertRaisesRegex(ValueError, "state"):
-            await self.auth.exchange_code("code", query["state"][0], cookie, "bob")
+            await self.auth.exchange_code("code", query["state"][0], cookie, "bob", "session")
         with self.assertRaisesRegex(ValueError, "state"):
-            await self.auth.exchange_code("code", "wrong", cookie, "alice")
+            await self.auth.exchange_code("code", "wrong", cookie, "alice", "session")
 
     def test_preview_uses_saved_owned_summary(self):
         summary = {"status": "Ready", "points": [
