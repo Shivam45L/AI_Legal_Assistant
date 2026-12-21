@@ -42,6 +42,13 @@ class EmailArguments(BaseModel):
             raise ValueError("Enter a single-line subject.")
         return subject
 
+    @field_validator("body")
+    @classmethod
+    def valid_body(cls, body: str) -> str:
+        if not body.strip():
+            raise ValueError("Enter a message body.")
+        return body
+
 
 class ApprovedEmailModel(BaseChatModel):
     """A local, deterministic tool caller. No email content is sent to an LLM."""

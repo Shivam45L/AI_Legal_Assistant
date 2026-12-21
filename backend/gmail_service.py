@@ -1,6 +1,8 @@
 """Send an explicitly approved saved summary through Google's Gmail MCP server."""
 
 import hashlib
+import json
+import secrets
 import uuid
 from datetime import datetime, timezone
 
@@ -17,7 +19,7 @@ class GmailDelivery(rag_pipeline.Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     identifier: Mapped[str] = mapped_column(String(254), index=True)
-    document_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    document_id: Mapped[uuid.UUID | None] = mapped_column(index=True)
     status: Mapped[str] = mapped_column(String(32))
     encrypted_payload: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
@@ -63,6 +65,42 @@ def create_delivery(delivery_id: uuid.UUID, document_id: uuid.UUID, identifier: 
     return True
 
 
+def create_email_delivery(request_id: uuid.UUID, identifier: str, arguments: dict) -> bool:
+    """Save an approved standalone email once. Return False for an identical retry."""
+    payload = gmail_agent.EmailArguments.model_validate(arguments).model_dump()
+    fingerprint = hashlib.sha256(json.dumps(
+        payload, sort_keys=True, ensure_ascii=False
+    ).encode()).hexdigest()
+
+    def matches(existing) -> bool:
+        if existing.identifier != identifier or existing.document_id is not None:
+            return False
+        saved = gmail_auth.unseal(existing.encrypted_payload)
+        return secrets.compare_digest(saved.get("request_fingerprint", ""), fingerprint)
+
+    with rag_pipeline.SessionLocal() as db:
+        existing = db.get(GmailDelivery, request_id)
+        if existing:
+            if matches(existing):
+                return False
+            raise ValueError("Request ID is unavailable or belongs to a different email.")
+        db.add(GmailDelivery(
+            id=request_id, identifier=identifier, document_id=None, status="Pending",
+            encrypted_payload=gmail_auth.seal({
+                "arguments": payload, "request_fingerprint": fingerprint,
+            }),
+        ))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            existing = db.get(GmailDelivery, request_id)
+            if existing and matches(existing):
+                return False
+            raise ValueError("Request ID is unavailable or belongs to a different email.")
+    return True
+
+
 def delivery_status(delivery_id: uuid.UUID, identifier: str) -> dict:
     with rag_pipeline.SessionLocal() as db:
         row = db.scalar(select(GmailDelivery).where(
@@ -87,7 +125,8 @@ def claim_approval(delivery_id: uuid.UUID, identifier: str, allow: bool) -> None
         if not row or row.status != "AwaitingApproval":
             raise ValueError("This email is not awaiting approval.")
         # Recheck ownership before releasing the saved message to Google.
-        rag_pipeline.get_document_summary(row.document_id, identifier)
+        if row.document_id is not None:
+            rag_pipeline.get_document_summary(row.document_id, identifier)
         row.status = "Sending" if allow else "Cancelled"
         db.commit()
 
@@ -106,7 +145,8 @@ async def run_delivery(delivery_id: uuid.UUID, identifier: str, approved: bool =
         db.commit()
 
     try:
-        rag_pipeline.get_document_summary(document_id, identifier)
+        if document_id is not None:
+            rag_pipeline.get_document_summary(document_id, identifier)
         challenge = payload.get("approval") if approved else None
         if approved and not (challenge and challenge.get("digest")):
             result = {"status": "Failed"}
@@ -124,5 +164,7 @@ async def run_delivery(delivery_id: uuid.UUID, identifier: str, approved: bool =
                 saved = payload
             else:
                 saved = {"error": result.get("error", "")}
+                if "request_fingerprint" in payload:
+                    saved["request_fingerprint"] = payload["request_fingerprint"]
             row.encrypted_payload = gmail_auth.seal(saved)
             db.commit()

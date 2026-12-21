@@ -8,16 +8,18 @@ from typing import Literal
 from urllib.parse import urlsplit
 import uuid
 
-from fastapi import BackgroundTasks, Body, Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from starlette.concurrency import run_in_threadpool
-from sqlalchemy import select
+from sqlalchemy import inspect, select, text
 from sqlalchemy.exc import IntegrityError
 
 from . import auth, cache_service, rag_pipeline, redis_client, tasks as celery_tasks
-from . import gmail_auth, gmail_mcp_client, gmail_service
+from . import gmail_agent, gmail_auth, gmail_mcp_client, gmail_service
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
@@ -29,6 +31,10 @@ async def lifespan(_: FastAPI):
         rag_pipeline.initialize(load_embedding_model=True)
         gmail_auth.GmailConnection.__table__.create(rag_pipeline.engine, checkfirst=True)
         gmail_service.GmailDelivery.__table__.create(rag_pipeline.engine, checkfirst=True)
+        with rag_pipeline.engine.begin() as connection:
+            columns = inspect(connection).get_columns("gmail_deliveries")
+            if any(column["name"] == "document_id" and not column["nullable"] for column in columns):
+                connection.execute(text("ALTER TABLE gmail_deliveries ALTER COLUMN document_id DROP NOT NULL"))
         yield
     finally:
         await redis_client.close_redis_client()
@@ -664,3 +670,96 @@ def gmail_approval(delivery_id: uuid.UUID, payload: EmailApprovalRequest, reques
     if payload.allow:
         background.add_task(gmail_service.run_delivery, delivery_id, user_id, True)
     return {"delivery_id": str(delivery_id)}
+
+
+class EmailSendRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: uuid.UUID
+    recipient: str = Field(min_length=1, max_length=254)
+    subject: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1)
+    confirmed: StrictBool
+
+    @field_validator("recipient")
+    @classmethod
+    def validate_recipient(cls, value: str) -> str:
+        return gmail_agent.EmailArguments.valid_recipient([value])[0]
+
+    @field_validator("subject")
+    @classmethod
+    def validate_subject(cls, value: str) -> str:
+        return gmail_agent.EmailArguments.valid_subject(value)
+
+    @field_validator("body")
+    @classmethod
+    def validate_body(cls, value: str) -> str:
+        return gmail_agent.EmailArguments.valid_body(value)
+
+    @field_validator("confirmed")
+    @classmethod
+    def require_confirmation(cls, value: bool) -> bool:
+        if not value:
+            raise ValueError("Explicit confirmation is required.")
+        return value
+
+
+class EmailRequestRoute(APIRoute):
+    """Keep email endpoint errors in a consistent, non-sensitive format."""
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def handle(request: Request):
+            try:
+                return await handler(request)
+            except RequestValidationError as exc:
+                errors = [
+                    {"field": ".".join(map(str, error["loc"][1:])), "message": error["msg"]}
+                    for error in exc.errors()
+                ]
+                return JSONResponse(status_code=422, content={
+                    "success": False, "message": "Invalid email request.", "errors": errors,
+                })
+            except HTTPException as exc:
+                return JSONResponse(status_code=exc.status_code, content={
+                    "success": False, "message": str(exc.detail),
+                }, headers=exc.headers)
+
+        return handle
+
+
+email_router = APIRouter(route_class=EmailRequestRoute)
+
+
+@email_router.post("/api/email/send", status_code=202)
+async def send_email(payload: EmailSendRequest, request: Request, background: BackgroundTasks,
+                     user_id: Annotated[str, Depends(current_user_id)]):
+    require_gmail_origin(request)
+    if not await run_in_threadpool(gmail_auth.connected, user_id):
+        raise HTTPException(409, "Connect Gmail first.")
+    arguments = {"to": [payload.recipient], "subject": payload.subject, "body": payload.body}
+    try:
+        created = await run_in_threadpool(
+            gmail_service.create_email_delivery, payload.request_id, user_id, arguments
+        )
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+    if created:
+        background.add_task(gmail_service.run_delivery, payload.request_id, user_id)
+        return JSONResponse(status_code=202, content={
+            "success": True, "message": "Email request accepted.",
+            "request_id": str(payload.request_id), "status": "Pending",
+            "status_url": f"/gmail/deliveries/{payload.request_id}",
+        })
+    delivery = await run_in_threadpool(gmail_service.delivery_status, payload.request_id, user_id)
+    return JSONResponse(content={
+        "success": delivery["status"] not in ("Failed", "Unknown", "Cancelled"),
+        "message": "Existing email request returned.",
+        "request_id": str(payload.request_id),
+        "status_url": f"/gmail/deliveries/{payload.request_id}", **delivery,
+    })
+
+
+app.include_router(email_router)

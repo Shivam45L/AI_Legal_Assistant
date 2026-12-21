@@ -43,6 +43,34 @@ Generate a Fernet key once with `python -c "from cryptography.fernet import Fern
 
 ## Run
 
+### Standalone email API
+
+Authenticated users with a connected Gmail account can submit
+`POST /api/email/send` with JSON such as
+
+```json
+{
+  "request_id": "a573680a-6401-41e9-8a2e-8ff4f60f98e9",
+  "recipient": "client@example.com",
+  "subject": "Contract review",
+  "body": "Please review the attached agreement.",
+  "confirmed": true
+}
+```
+
+Generate a new UUID for each new approved message. Reuse the same UUID and
+identical content when retrying a request. A changed message with the same ID
+returns 409. The request requires the JurisAI session cookie and an `Origin`
+header matching the configured callback origin.
+
+HTTP 202 means the request was accepted. Poll the returned `status_url` to
+check for `Sent`, `AwaitingApproval`, `Failed` or `Unknown`. Use the existing
+`POST /gmail/deliveries/{id}/approval` endpoint for an explicit Google approval
+decision. Check Gmail Sent before retrying an `Unknown` delivery.
+
+At startup the API makes `gmail_deliveries.document_id` nullable if needed.
+The database account must have permission to alter that table.
+
 ### Verify MCP discovery
 
 After signing into JurisAI and connecting Gmail, open `/gmail/tools` on the
