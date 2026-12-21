@@ -567,10 +567,10 @@ def gmail_connect(user_id: Annotated[str, Depends(current_user_id)]):
 
 @app.get("/gmail/callback")
 async def gmail_callback(request: Request, user_id: Annotated[str, Depends(current_user_id)],
-                         code: str = "", state: str = ""):
+                         code: str = "", state: str = "", error: str = ""):
     cookie = request.cookies.get(gmail_auth.STATE_COOKIE, "")
     try:
-        if not code or not state or not cookie:
+        if error or not code or not state or not cookie:
             raise ValueError("Authorization cancelled.")
         await gmail_auth.exchange_code(code, state, cookie, user_id)
         response = RedirectResponse("/document-analysis?gmail=connected", status_code=303)

@@ -10,12 +10,24 @@ JurisAI sends saved Document Analysis summaries using Google's remote Gmail MCP 
 4. Add the following to your private `.env` using your own credentials.
 
 ```dotenv
-GOOGLE_GMAIL_CLIENT_ID=your-client-id
-GOOGLE_GMAIL_CLIENT_SECRET=your-client-secret
+GMAIL_MCP_URL=https://gmailmcp.googleapis.com/mcp/v1
+GMAIL_MCP_OAUTH_CLIENT_ID=your-client-id
+GMAIL_MCP_OAUTH_CLIENT_SECRET=your-client-secret
 GOOGLE_GMAIL_REDIRECT_URI=http://127.0.0.1:8000/gmail/callback
 GMAIL_TOKEN_ENCRYPTION_KEY=your-fernet-key
 COOKIE_SECURE=false
 ```
+
+The older GOOGLE_GMAIL_CLIENT_ID and GOOGLE_GMAIL_CLIENT_SECRET names remain
+supported as fallbacks. Configure one client consistently. Register the callback
+URI exactly in Google Auth Platform and enable **Use this client for an AI-powered
+agent**. The authorization request asks only for
+`https://www.googleapis.com/auth/gmail.send` and offline access. Existing
+connections without recorded send-only scope must reconnect.
+
+OAuth uses a user-bound, encrypted, short-lived state cookie and PKCE. PostgreSQL
+stores the refresh token encrypted with the Fernet key. Access tokens are
+obtained on the server when needed and are never returned to the browser.
 
 Generate a Fernet key once with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Keep it private and stable across restarts and replicas. Changing it invalidates stored connections. Use secure cookies and HTTPS in production.
 
