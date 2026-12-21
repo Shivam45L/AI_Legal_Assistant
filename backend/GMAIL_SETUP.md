@@ -33,6 +33,16 @@ Generate a Fernet key once with `python -c "from cryptography.fernet import Fern
 
 ## Run
 
+### Verify MCP discovery
+
+After signing into JurisAI and connecting Gmail, open `/gmail/tools` on the
+same origin. The response lists tool names and reports
+`send_message_available`. The endpoint refreshes the current user's token,
+opens an asynchronous FastMCP connection, lists tools and closes the connection.
+It does not call any Gmail tool or send an email. Google also permits
+unauthenticated tool discovery, so listing tools alone does not prove that a
+user has permission to send.
+
 Install dependencies with `python -m pip install -r requirements.txt` and restart FastAPI with `python -m uvicorn backend.main:app --reload --no-access-log` from the project root. The API creates the two Gmail tables at startup; its database account needs table creation permission. Disable or redact callback query strings in any reverse-proxy logs because they contain OAuth authorization codes.
 
 Generate a summary, choose **Email report**, connect Gmail, review the recipient and preview, and choose **Send email**. If Google requests approval, review its prompt and choose **Allow once** or **Don't allow**.

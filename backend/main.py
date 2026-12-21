@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from . import auth, cache_service, rag_pipeline, redis_client, tasks as celery_tasks
-from . import gmail_auth, gmail_service
+from . import gmail_auth, gmail_mcp_client, gmail_service
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
@@ -583,6 +583,17 @@ async def gmail_callback(request: Request, user_id: Annotated[str, Depends(curre
 @app.get("/gmail/status")
 def gmail_status(user_id: Annotated[str, Depends(current_user_id)]):
     return {"connected": gmail_auth.connected(user_id)}
+
+
+@app.get("/gmail/tools")
+async def gmail_tools(user_id: Annotated[str, Depends(current_user_id)]):
+    try:
+        tools = await gmail_mcp_client.discover_tools(user_id)
+    except gmail_mcp_client.GmailMcpAuthError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except gmail_mcp_client.GmailMcpError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return {"tools": tools, "send_message_available": "send_message" in tools}
 
 
 @app.post("/gmail/disconnect")

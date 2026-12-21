@@ -6,15 +6,13 @@ import uuid
 from datetime import datetime, timezone
 
 import httpx
-from fastmcp import Client
-from fastmcp.client.transports import StreamableHttpTransport
 from sqlalchemy import DateTime, String, Text, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column
 
-from . import gmail_auth, rag_pipeline
+from . import gmail_auth, gmail_mcp_client, rag_pipeline
 
-GMAIL_MCP_URL = "https://gmailmcp.googleapis.com/mcp/v1"
+GMAIL_MCP_URL = gmail_auth.MCP_URL
 PROTOCOL_VERSION = "2026-07-28"
 
 
@@ -130,10 +128,7 @@ async def run_delivery(delivery_id: uuid.UUID, identifier: str, approved: bool =
         if not approved:
             # FastMCP discovers the official tool. Google uses stateless elicitation
             # for the send call, handled below so approval can survive an HTTP request.
-            transport = StreamableHttpTransport(GMAIL_MCP_URL, headers={"Authorization": f"Bearer {token}"})
-            async with Client(transport, timeout=30) as mcp:
-                if "send_message" not in {tool.name for tool in await mcp.list_tools()}:
-                    raise ValueError("Gmail send tool unavailable.")
+            await gmail_mcp_client.discover_tools(identifier)
         params = {"arguments": payload["arguments"]}
         if approved:
             params["requestState"] = payload["request_state"]
