@@ -579,3 +579,47 @@ h1, .auth-story h1 { margin: 5px 0 8px; font-family: var(--serif); font-size: cl
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.lx-email-dialog .lx-email-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  line-height: 1.5;
+}
+
+.lx-email-confirm input {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--green, #287459);
+}
+
+#emailReportStatus[data-state="loading"]::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 8px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -2px;
+  animation: lx-email-spin .8s linear infinite;
+}
+
+#emailReportStatus[data-state="success"] { color: #287459; }
+#emailReportStatus[data-state="error"] { color: #a8392f; }
+
+@keyframes lx-email-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #emailReportStatus[data-state="loading"]::before { animation: none; }
+}
+
+@media (max-width: 480px) {
+  .lx-email-dialog { padding: 16px; }
+  .lx-email-dialog textarea { min-height: 130px; }
+}
