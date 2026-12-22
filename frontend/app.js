@@ -86,10 +86,6 @@ const recentDocuments = document.querySelector("#recentDocuments");
 const attentionPanel = document.querySelector("#attentionPanel");
 const attentionList = document.querySelector("#attentionList");
 const logoutButton = document.querySelector("#logoutButton");
-const accountMenuButton = document.querySelector("#accountMenuButton");
-const accountPopover = document.querySelector("#accountPopover");
-const accountAvatar = document.querySelector("#accountAvatar");
-const accountIdentifier = document.querySelector("#accountIdentifier");
 const dashboardHeroSummary = document.querySelector("#dashboardHeroSummary");
 const dashboardWorkRow = document.querySelector("#dashboardWorkRow");
 const appSidebar = document.querySelector("#appSidebar");
@@ -1015,32 +1011,17 @@ async function loadDashboardGreeting() {
     const identifier = result.identifier;
     const name = identifier.includes("@") ? identifier.split("@")[0] : identifier;
     dashboardGreeting.textContent = `Welcome back, ${name}`;
-    accountIdentifier.textContent = identifier;
-    accountAvatar.textContent = identifier.trim().charAt(0).toUpperCase() || "L";
   } catch {
     dashboardGreeting.textContent = "Welcome back";
   }
 }
 
-function setAccountMenuOpen(open) {
-  accountMenuButton.setAttribute("aria-expanded", String(open));
-  accountPopover.hidden = !open;
-  accountPopover.classList.toggle("hidden", !open);
-}
-
-accountMenuButton.addEventListener("click", () => {
-  setAccountMenuOpen(accountMenuButton.getAttribute("aria-expanded") !== "true");
-});
-document.addEventListener("click", event => {
-  if (!event.target.closest(".lx-account-menu")) setAccountMenuOpen(false);
-});
 document.addEventListener("keydown", event => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
     event.preventDefault();
     if (!documentSearchDialog.open) globalSearchButton.click();
   }
   if (event.key === "Escape") {
-    setAccountMenuOpen(false);
     if (document.body.classList.contains("sidebar-open")) setSidebarOpen(false);
   }
 });

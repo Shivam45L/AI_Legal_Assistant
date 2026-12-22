@@ -623,3 +623,9 @@ h1, .auth-story h1 { margin: 5px 0 8px; font-family: var(--serif); font-size: cl
   .lx-email-dialog { padding: 16px; }
   .lx-email-dialog textarea { min-height: 130px; }
 }
+
+/* Dashboard workspace and sidebar logout */
+.lx-sidebar { overflow-y: auto; }
+.lx-dashboard-main { display: grid; min-width: 0; align-content: start; gap: 16px; }
+.lx-sidebar-logout { width: 100%; margin-top: 10px; border: 0; background: transparent; text-align: left; cursor: pointer; }
+.lx-sidebar-logout:disabled { opacity: .65; cursor: wait; }
