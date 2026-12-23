@@ -2,6 +2,7 @@
 
 from contextlib import asynccontextmanager
 import os
+import logging
 from pathlib import Path
 from typing import Annotated
 from typing import Literal
@@ -22,6 +23,7 @@ from . import auth, cache_service, rag_pipeline, redis_client, tasks as celery_t
 from . import gmail_agent, gmail_auth, gmail_mcp_client, gmail_security, gmail_service
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -353,6 +355,13 @@ async def ask_question(payload: Question, user_id: Annotated[str, Depends(curren
         raise HTTPException(409, "Document is not Ready") from exc
     except rag_pipeline.GroqRateLimitError as exc:
         raise HTTPException(429, str(exc), headers={"Retry-After": "60"}) from exc
+    except rag_pipeline.GroqTemporaryError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Document question failed (%s)", type(exc).__name__)
+        raise HTTPException(500, "Could not answer this question. Please try again or check the API logs.") from exc
 
 
 @app.post("/documents/{document_id}/summary", status_code=202)

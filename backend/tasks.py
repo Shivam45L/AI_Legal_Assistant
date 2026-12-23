@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Any, Callable
 
 from celery.result import AsyncResult
+from celery.signals import worker_ready
 from sqlalchemy import DateTime, String, Text, func, select
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -171,6 +172,15 @@ def _run_failure(
 
 def _ensure_embedder() -> None:
     rag_pipeline.initialize_embedding_model()
+
+
+@worker_ready.connect
+def warm_embedding_model(**kwargs) -> None:
+    """Load the model before the first upload reaches the worker."""
+    try:
+        _ensure_embedder()
+    except Exception as exc:
+        logger.warning("Model warmup failed (%s); will retry on demand", type(exc).__name__)
 
 
 @celery_app.task(bind=True, name="backend.tasks.process_document")

@@ -2064,8 +2064,13 @@ questionForm.addEventListener("submit", async event => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ document_id: activeDocumentId, question }),
     });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.detail || "Could not get an answer");
+    let result;
+    try {
+      result = await response.json();
+    } catch {
+      throw new Error(`Could not get an answer (HTTP ${response.status}). Please try again.`);
+    }
+    if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Could not get an answer. Please try again.");
     const answer = result.answer || "not found";
     clearAssistantSource();
     currentCitations = result.citations || [];
@@ -2129,6 +2134,7 @@ questionInput.addEventListener("input", () => {
 });
 
 logoutButton.addEventListener("click", async () => {
+  if (!window.confirm("Are you sure you want to log out?")) return;
   logoutButton.disabled = true;
   clearLexaiStorage();
   try {

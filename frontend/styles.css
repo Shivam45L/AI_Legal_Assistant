@@ -629,3 +629,77 @@ h1, .auth-story h1 { margin: 5px 0 8px; font-family: var(--serif); font-size: cl
 .lx-dashboard-main { display: grid; min-width: 0; align-content: start; gap: 16px; }
 .lx-sidebar-logout { width: 100%; margin-top: 10px; border: 0; background: transparent; text-align: left; cursor: pointer; }
 .lx-sidebar-logout:disabled { opacity: .65; cursor: wait; }
+
+/* Workspace visual refinements */
+.nav-link.active::before {
+  content: "";
+  position: absolute;
+  inset: 9px auto 9px 0;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--green);
+}
+
+.panel {
+  box-shadow: 0 2px 5px rgba(23, 61, 50, .035), 0 8px 22px rgba(23, 61, 50, .045);
+}
+
+.nav-link, .button, .lx-table-action, .file-pick, .lx-document-row, .dashboard-document-row {
+  transition: background-color .18s ease, border-color .18s ease, box-shadow .18s ease;
+}
+
+.lx-document-row:not(.lx-document-row-header):hover, .dashboard-document-row:hover {
+  background-color: var(--green-soft);
+  border-radius: var(--radius-sm);
+}
+
+.lx-table-pdf, .file-icon {
+  border-color: #e9c9c1;
+  background: #fcf0eb;
+  color: #9c4939;
+  border-radius: 6px;
+}
+
+.file-pick {
+  border: 1.5px dashed #94aa9b;
+  background: #f5f7f1;
+}
+
+.file-pick:hover, .file-pick.is-dragging, .file-pick:focus-within {
+  border-color: var(--green);
+  background: var(--green-soft);
+  box-shadow: 0 0 0 3px rgba(23, 61, 50, .08);
+}
+
+.status-label.ready, .status-label.processing, .status-label.error,
+.lx-chip-ready, .lx-chip-processing, .lx-chip-error { gap: 6px; padding-inline: 10px; }
+
+.status-label.ready::before, .status-label.processing::before, .status-label.error::before,
+.lx-chip-ready::before, .lx-chip-processing::before, .lx-chip-error::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.lx-skeleton-line {
+  background: linear-gradient(100deg, #ecebe6 25%, #f8f7f2 45%, #ecebe6 65%);
+  background-size: 220% 100%;
+  animation: workspace-shimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes workspace-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+.dashboard-panel-heading { margin-bottom: 14px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .lx-skeleton-line { animation: none; }
+  .nav-link, .button, .lx-table-action, .file-pick, .lx-document-row, .dashboard-document-row {
+    transition: none;
+  }
+}

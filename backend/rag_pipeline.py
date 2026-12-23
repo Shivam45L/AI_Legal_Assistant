@@ -53,15 +53,15 @@ _chroma_path = Path(os.getenv("CHROMA_PATH", "chroma"))
 CHROMA_PATH = str(_chroma_path if _chroma_path.is_absolute() else PROJECT_ROOT / _chroma_path)
 LLM_MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-120b")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
-CHUNK_WORDS = int(os.getenv("CHUNK_WORDS", "350"))
-CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "50"))
+CHUNK_CHARS = int(os.getenv("CHUNK_CHARS", "1000"))
+CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "200"))
 
-def validate_chunk_settings(words: int, overlap: int) -> None:
-    if not 0 < overlap < words:
-        raise ValueError("CHUNK_WORDS and CHUNK_OVERLAP must be positive, and overlap must be smaller than chunk size.")
+def validate_chunk_settings(chunk_size: int, overlap: int) -> None:
+    if not 0 < overlap < chunk_size:
+        raise ValueError("CHUNK_CHARS and CHUNK_OVERLAP must be positive, and overlap must be smaller than chunk size.")
 
 
-validate_chunk_settings(CHUNK_WORDS, CHUNK_OVERLAP)
+validate_chunk_settings(CHUNK_CHARS, CHUNK_OVERLAP)
 TOP_K = int(os.getenv("TOP_K", "6"))
 # Leave headroom for the API and Celery worker, which each have their own limiter.
 GROQ_RPM_LIMIT = max(1, int(os.getenv("GROQ_RPM_LIMIT", "4")))
@@ -430,13 +430,14 @@ def classify_clause(text: str) -> str:
 
 
 def split_chunks(text: str) -> list[str]:
-    words = text.split()
+    if not text.strip():
+        return []
     chunks = []
     start = 0
-    while start < len(words):
-        end = min(start + CHUNK_WORDS, len(words))
-        chunks.append(" ".join(words[start:end]))
-        if end == len(words):
+    while start < len(text):
+        end = min(start + CHUNK_CHARS, len(text))
+        chunks.append(text[start:end])
+        if end == len(text):
             break
         start = end - CHUNK_OVERLAP
     return chunks
@@ -501,6 +502,7 @@ def ingest_document(document_id: uuid.UUID, progress_callback=None) -> None:
         document = db.get(Document, document_id)
         if document is None:
             return
+        started = time.perf_counter()
         try:
             reader = read_validated_pdf(document.pdf_bytes)
             # Re-delivery after a worker restart must not leave duplicate clauses/vectors.
@@ -513,10 +515,22 @@ def ingest_document(document_id: uuid.UUID, progress_callback=None) -> None:
             records: list[tuple[Clause, list[tuple[str, str]]]] = []
             with pdfium.PdfDocument(document.pdf_bytes) as rendered_pdf:
                 total_pages = max(1, len(reader.pages))
-                for page_number, page in enumerate(reader.pages, start=1):
-                    native_text = page.extract_text() or ""
-                    ocr_text = ocr_pdf_page(rendered_pdf[page_number - 1])
-                    page_text = merge_ocr_text(native_text, ocr_text)
+                last_progress = 10
+                for page_number in range(1, total_pages + 1):
+                    rendered_page = rendered_pdf[page_number - 1]
+                    try:
+                        # PDFium extracts text much faster than Python PDF parsers.
+                        text_page = rendered_page.get_textpage()
+                        try:
+                            native_text = text_page.get_text_bounded() or ""
+                        finally:
+                            text_page.close()
+                        page_text = native_text
+                        # Scanned or nearly empty pages still need OCR.
+                        if sum(char.isalnum() for char in native_text) < 40:
+                            page_text = merge_ocr_text(native_text, ocr_pdf_page(rendered_page))
+                    finally:
+                        rendered_page.close()
                     for clause_order, clause_text in enumerate(split_clauses(page_text)):
                         clause = Clause(
                             document_id=document.id,
@@ -528,14 +542,17 @@ def ingest_document(document_id: uuid.UUID, progress_callback=None) -> None:
                         )
                         parts = [(str(uuid.uuid4()), chunk) for chunk in split_chunks(clause_text)]
                         records.append((clause, parts))
-                    if progress_callback:
+                    progress = 10 + int(50 * page_number / total_pages)
+                    if progress_callback and progress > last_progress:
                         progress_callback(
-                            f"Extracting and OCR page {page_number} of {total_pages}",
-                            10 + int(50 * page_number / total_pages),
+                            f"Extracting page {page_number} of {total_pages}",
+                            progress,
                         )
+                        last_progress = progress
 
             if progress_callback:
                 progress_callback("Saving clauses and preparing chunks", 65)
+            extracted_at = time.perf_counter()
 
             for clause, _ in records:
                 db.add(clause)
@@ -560,13 +577,21 @@ def ingest_document(document_id: uuid.UUID, progress_callback=None) -> None:
                 if progress_callback:
                     progress_callback("Generating embeddings", 80)
                 vectors = embedder.encode(texts, normalize_embeddings=True).tolist()
+                embedded_at = time.perf_counter()
                 if progress_callback:
                     progress_callback("Adding passages to ChromaDB", 95)
                 chunks_collection.add(ids=ids, documents=texts, metadatas=metadatas, embeddings=vectors)
+            else:
+                embedded_at = time.perf_counter()
 
             document.status = "Ready"
             document.processing_error = None
             db.commit()
+            logger.info(
+                "PDF ingestion timings: extraction=%.2fs embedding=%.2fs indexing_and_save=%.2fs chunks=%d",
+                extracted_at - started, embedded_at - extracted_at,
+                time.perf_counter() - embedded_at, len(texts),
+            )
             if progress_callback:
                 progress_callback("Document ready", 100)
         except Exception as exc:
@@ -784,7 +809,7 @@ def answer_question(document_id: uuid.UUID, user_id: str, question: str) -> dict
         "Return only valid JSON. Use only the supplied evidence.\n\n" + json.dumps(prompt)
     )
     try:
-        result = json.loads(response.content or "")
+        result = _read_model_json(response.content)
     except (ValueError, TypeError) as exc:
         logger.warning("Groq returned invalid JSON for a document question")
         raise RuntimeError("The answer could not be read. Please try again.") from exc
