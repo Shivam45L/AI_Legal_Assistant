@@ -59,12 +59,15 @@ def report_preview(document_id: uuid.UUID, identifier: str) -> dict:
     if summary["status"] != "Ready" or not summary["points"]:
         raise ValueError("Generate a ready summary before emailing it.")
     lines = ["JurisAI document summary", ""]
+    sources = []
     for index, point in enumerate(summary["points"], 1):
         pages = sorted({ref["page_number"] for ref in point["clause_refs"]})
-        lines.append(f"{index}. {point['text']}")
+        lines.append(point["text"])
         if pages:
-            lines.append("Source pages: " + ", ".join(map(str, pages)))
+            sources.append(f"Paragraph {index} - Source pages: " + ", ".join(map(str, pages)))
         lines.append("")
+    if sources:
+        lines.extend(["Sources", *sources])
     body = "\n".join(lines).strip()
     return {"subject": "JurisAI document summary", "body": body,
             "fingerprint": hashlib.sha256(body.encode()).hexdigest()}

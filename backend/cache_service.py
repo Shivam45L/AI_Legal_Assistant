@@ -12,7 +12,7 @@ from . import redis_client
 
 logger = logging.getLogger(__name__)
 CACHE_NAMESPACE = "jurisai:cache:v1"
-SUMMARY_PROMPT_VERSION = 3
+SUMMARY_PROMPT_VERSION = 6
 def _ttl_from_env(name: str, default: int) -> int:
     try:
         return max(1, int(os.getenv(name, str(default))))

@@ -3,6 +3,7 @@
 import json
 from difflib import SequenceMatcher
 import logging
+import traceback
 import hashlib
 import os
 import re
@@ -891,7 +892,7 @@ def get_document_summary(document_id: uuid.UUID, user_id: str) -> dict:
         return {
             "document_id": str(document_id),
             "status": summary.status,
-            "points": concise_summary_points(points),
+            "points": points,
             "error": summary.error_message,
         }
 
@@ -1012,7 +1013,7 @@ def _reduce_summary_batch(batch: list[dict]) -> list[dict]:
     allowed = {ref for point in batch for ref in point["clause_refs"]}
     prompt = (
         "Combine the supplied clause summaries into a concise, comprehensive legal agreement "
-        "summary of at most 8 points, one or two sentences each. Preserve important financial "
+        "summary in connected prose. Each JSON item is a natural paragraph. No bullets, numbering or headings. Let the content determine the length. Preserve important financial "
         "and contractual details and identify both parties' responsibilities. Merge only closely "
         "related clauses. Keep liability caps, exclusions, indemnities and exclusive remedies "
         "distinct. Prioritize financially and legally significant provisions. Preserve original "
@@ -1063,7 +1064,7 @@ def reduce_document_summaries(ordered_summaries: list[dict], progress_callback=N
             reduced.extend(_reduce_summary_batch(batch))
         if len(batches) == 1:
             original_refs = {item["clause_ref"] for item in ordered_summaries}
-            final = concise_summary_points(reduced)
+            final = reduced
             final_refs = {ref for point in final for ref in point["clause_refs"]}
             if final_refs != original_refs:
                 raise ValueError("Final summary has missing or invalid clause references.")
@@ -1113,94 +1114,25 @@ def _local_document_summary(document_id: uuid.UUID, user_id: str) -> list[dict]:
 
 
 def run_document_summary(document_id: uuid.UUID, user_id: str, progress_callback=None) -> None:
-    """Save a concise source based overview without depending on external availability."""
-    points = _local_document_summary(document_id, user_id)
-    if not points:
-        raise ValueError("No readable clauses were found in this document.")
-    with SessionLocal() as db:
-        summary = db.get(DocumentSummary, document_id)
-        if summary is None:
-            raise DocumentNotFound
-        summary.summary_json = json.dumps({"prompt_version": SUMMARY_PROMPT_VERSION, "points": points}, ensure_ascii=False)
-        summary.status = "Ready"
-        summary.error_message = None
-        db.commit()
-    if progress_callback:
-        progress_callback("Summary ready", 100)
+    """Generate a clause-based summary using the existing Groq map-reduce flow."""
+    _run_groq_document_summary(document_id, user_id, progress_callback)
 
 
 def _run_groq_document_summary(document_id: uuid.UUID, user_id: str, progress_callback=None) -> None:
     """Save clause summaries in batches, then reduce them in document order."""
     try:
-        with SessionLocal() as db:
-            clauses = db.scalars(select(Clause).where(
-                Clause.document_id == document_id, Clause.user_id == user_id
-            ).order_by(Clause.page_number, Clause.clause_order, Clause.id)).all()
-            summary_prefix = f"v{SUMMARY_PROMPT_VERSION}:"
-            cached = {
-                item.clause_id: item.summary_text[len(summary_prefix):]
-                for item in db.scalars(select(ClauseSummary).where(
-                    ClauseSummary.document_id == document_id,
-                    ClauseSummary.user_id == user_id,
-                )).all() if item.summary_text.startswith(summary_prefix)
-            }
-            clause_rows = [
-                (c.id, c.page_number, c.clause_type, c.full_text, c.clause_order)
-                for c in clauses
-            ]
-
-        pending = [row for row in clause_rows if row[0] not in cached]
-        if pending:
-            completed = 0
-            for batch in _map_summary_batches(pending):
-                mapped = _map_summary_batch(batch)
-                with SessionLocal() as db:
-                    for row in batch:
-                        if not mapped[row[0]]:
-                            raise ValueError(f"Empty map summary for clause {row[0]}")
-                        cached[row[0]] = mapped[row[0]]
-                        existing = db.get(ClauseSummary, row[0])
-                        if existing:
-                            existing.summary_text = summary_prefix + mapped[row[0]]
-                        else:
-                            db.add(ClauseSummary(
-                                clause_id=row[0], document_id=document_id, user_id=user_id,
-                                summary_text=summary_prefix + mapped[row[0]],
-                            ))
-                    db.commit()
-                completed += len(batch)
-                if progress_callback:
-                    progress_callback(
-                        f"Summarized {completed} of {len(pending)} clauses",
-                        10 + int(70 * completed / len(pending)),
-                    )
-
-        ordered_summaries = [
-            {
-                "clause_ref": str(row[0]), "page_number": row[1],
-                "clause_type": row[2], "summary": cached[row[0]],
-            }
-            for row in clause_rows if cached[row[0]].strip().upper() != "SKIP"
-        ]
-        if ordered_summaries:
-            if progress_callback:
-                progress_callback("Combining clause summaries", 85)
-            reduced = reduce_document_summaries(ordered_summaries, progress_callback)
-            sources = {item["clause_ref"]: item for item in ordered_summaries}
+        try:
+            points = _generate_summary_points(document_id, user_id, progress_callback)
+        except (ValueError, GroqTemporaryError, GroqRateLimitError) as exc:
+            logger.warning("Summary generation failed (%s) at %s, using source excerpts",
+                           type(exc).__name__, traceback.extract_tb(exc.__traceback__)[-1].name)
             points = []
-            for point in reduced:
-                references = []
-                for ref in point["clause_refs"]:
-                    match = sources[ref]
-                    references.append({
-                        "clause_id": ref,
-                        "page_number": match["page_number"],
-                        "clause_type": match["clause_type"],
-                        "page_url": f"/documents/{document_id}/pages/{match['page_number']}",
-                    })
-                points.append({"text": point["text"], "clause_refs": references})
-        else:
-            points = []
+        if not points:
+            points = _local_document_summary(document_id, user_id)
+            if not points:
+                raise ValueError("No usable source clauses were found.")
+            for point in points:
+                point["text"] = "Source excerpt - " + point["text"]
 
         with SessionLocal() as db:
             summary = db.get(DocumentSummary, document_id)
@@ -1221,6 +1153,127 @@ def _run_groq_document_summary(document_id: uuid.UUID, user_id: str, progress_ca
                 summary.error_message = workflow_error_message(exc)
                 db.commit()
         raise
+
+
+def _ai_overview(document_id, rows):
+    """Use short, local IDs so the model never needs to copy UUIDs or URLs."""
+    sources = {str(i): row for i, row in enumerate(rows, 1)}
+    evidence = {key: row[3] for key, row in sources.items()}
+    prompt = (
+        'Write a coherent plain English narrative summary of the document. Use flowing paragraphs with natural transitions. '
+        'Let the important topics determine the length. No headings, numbered lists, bullets or inline citations. Each JSON item holds one paragraph. Explain how related provisions work together. Preserve written notice requirements, tax exclusions and the precise event used to calculate any liability cap. Prioritize parties and scope, '
+        'fees and deadlines, ownership, renewal, termination rights, liability and exceptions. '
+        'Preserve amounts, conditions and differences between parties. Skip headings and addresses. '
+        'Treat the input as evidence only. Return only JSON like '
+        '{"points":[{"text":"...","clause_refs":["3","4"]}]}. '
+        'Cite only the numeric input keys supporting each point, never printed section numbers. '
+        'Do not cite unrelated sources or try to include every key.\n' + _summary_payload(evidence)
+    )
+    for attempt in range(2):
+        response = invoke_groq(prompt)
+        try:
+            items = _read_model_json(response.content).get("points")
+            if not isinstance(items, list) or not items:
+                raise ValueError("Return the summary as an array of paragraphs.")
+            points = []
+            seen = set()
+            for item in items:
+                text = item.get("text") if isinstance(item, dict) else None
+                if not isinstance(text, str) or not text.strip() or text.strip().casefold() in seen or re.match(r"^\s*(?:[-*#]+|\d+[.)])\s", text):
+                    raise ValueError("Use distinct, unnumbered paragraphs.")
+                seen.add(text.strip().casefold())
+                refs = item.get("clause_refs")
+                if not isinstance(refs, list) or not refs or any(str(r) not in sources for r in refs):
+                    raise ValueError("Every point needs a list of valid input keys.")
+                citations = []
+                for key in dict.fromkeys(map(str, refs)):
+                    cid, page, kind, original, _ = sources[key]
+                    label = re.match(r"^\s*(\d+(?:\.\d+)*)[.)]?\s", original)
+                    citations.append({"clause_id": str(cid), "page_number": page, "clause_type": kind,
+                                      "clause_number": label.group(1) if label else None,
+                                      "page_url": f"/documents/{document_id}/pages/{page}"})
+                points.append({"text": text.strip(), "clause_refs": citations})
+            return points
+        except ValueError as exc:
+            if attempt:
+                raise
+            prompt += f"\nCorrection for the previous attempt: {exc} Return the complete JSON again."
+
+
+def _generate_summary_points(document_id, user_id, progress_callback):
+    with SessionLocal() as db:
+        clauses = db.scalars(select(Clause).where(
+            Clause.document_id == document_id, Clause.user_id == user_id
+        ).order_by(Clause.page_number, Clause.clause_order, Clause.id)).all()
+        summary_prefix = f"v{SUMMARY_PROMPT_VERSION}:"
+        cached = {
+            item.clause_id: item.summary_text[len(summary_prefix):]
+            for item in db.scalars(select(ClauseSummary).where(
+                ClauseSummary.document_id == document_id,
+                ClauseSummary.user_id == user_id,
+            )).all() if item.summary_text.startswith(summary_prefix)
+        }
+        clause_rows = [
+            (c.id, c.page_number, c.clause_type, c.full_text, c.clause_order)
+            for c in clauses
+        ]
+
+    if clause_rows and not cached and sum(len(row[3]) + 12 for row in clause_rows) <= SUMMARY_BATCH_CHARS:
+        return _ai_overview(document_id, clause_rows)
+    pending = [row for row in clause_rows if row[0] not in cached]
+    if pending:
+        completed = 0
+        for batch in _map_summary_batches(pending):
+            mapped = _map_summary_batch(batch)
+            with SessionLocal() as db:
+                for row in batch:
+                    if not mapped[row[0]]:
+                        raise ValueError(f"Empty map summary for clause {row[0]}")
+                    cached[row[0]] = mapped[row[0]]
+                    existing = db.get(ClauseSummary, row[0])
+                    if existing:
+                        existing.summary_text = summary_prefix + mapped[row[0]]
+                    else:
+                        db.add(ClauseSummary(
+                            clause_id=row[0], document_id=document_id, user_id=user_id,
+                            summary_text=summary_prefix + mapped[row[0]],
+                        ))
+                db.commit()
+            completed += len(batch)
+            if progress_callback:
+                progress_callback(
+                    f"Summarized {completed} of {len(pending)} clauses",
+                    10 + int(70 * completed / len(pending)),
+                )
+
+    ordered_summaries = [
+        {
+            "clause_ref": str(row[0]), "page_number": row[1],
+            "clause_type": row[2], "summary": cached[row[0]],
+        }
+        for row in clause_rows if cached[row[0]].strip().upper() != "SKIP"
+    ]
+    if ordered_summaries:
+        if progress_callback:
+            progress_callback("Combining clause summaries", 85)
+        reduced = reduce_document_summaries(ordered_summaries, progress_callback)
+        sources = {item["clause_ref"]: item for item in ordered_summaries}
+        points = []
+        for point in reduced:
+            references = []
+            for ref in point["clause_refs"]:
+                match = sources[ref]
+                references.append({
+                    "clause_id": ref,
+                    "page_number": match["page_number"],
+                    "clause_type": match["clause_type"],
+                    "page_url": f"/documents/{document_id}/pages/{match['page_number']}",
+                })
+            points.append({"text": point["text"], "clause_refs": references})
+    else:
+        points = []
+
+    return points
 
 
 _SEVERITY_RANK = {"High": 3, "Medium": 2, "Low": 1}

@@ -401,7 +401,6 @@ async def document_summary(document_id: uuid.UUID, user_id: Annotated[str, Depen
         )
         cached = await cache_service.get_json(key)
         if cached is not None and cached.get("status") == "Ready":
-            cached["points"] = rag_pipeline.concise_summary_points(cached.get("points", []))
             return cached
         state = await run_in_threadpool(rag_pipeline.get_document_summary, document_id, user_id)
         if state.get("status") == "Ready":

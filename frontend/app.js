@@ -1664,36 +1664,61 @@ function renderSummary(points) {
     summaryPoints.append(empty);
     return;
   }
+  const sources = document.createElement("section");
+  sources.className = "lx-summary-sources";
+  const sourcesToggle = document.createElement("button");
+  sourcesToggle.className = "lx-summary-sources-toggle";
+  sourcesToggle.type = "button";
+  sourcesToggle.textContent = "Show sources";
+  sourcesToggle.setAttribute("aria-expanded", "false");
+  const sourcesContent = document.createElement("div");
+  sourcesContent.className = "lx-summary-sources-content";
+  sourcesContent.hidden = true;
+  sourcesToggle.addEventListener("click", () => {
+    const isExpanded = sourcesToggle.getAttribute("aria-expanded") === "true";
+    sourcesToggle.setAttribute("aria-expanded", String(!isExpanded));
+    sourcesToggle.textContent = isExpanded ? "Show sources" : "Hide sources";
+    sourcesContent.hidden = isExpanded;
+  });
+  sources.append(sourcesToggle, sourcesContent);
   for (const [index, point] of points.entries()) {
-    const item = document.createElement("article");
-    item.className = "summary-point lx-summary-point";
-    const number = document.createElement("span");
-    number.className = "lx-summary-number";
-    number.textContent = String(index + 1).padStart(2, "0");
-    const content = document.createElement("div");
-    content.className = "lx-summary-content";
-    const text = document.createElement("p");
-    text.className = "lx-summary-text";
-    text.textContent = point.text || "";
-    content.append(text);
+    const item = document.createElement("p");
+    item.className = "summary-paragraph";
+    item.textContent = point.text || "";
     const refs = document.createElement("div");
     refs.className = "summary-refs lx-summary-refs";
-    for (const ref of (Array.isArray(point.clause_refs) ? point.clause_refs : [])) {
+    const clauseRefs = Array.isArray(point.clause_refs) ? point.clause_refs : [];
+    for (const ref of clauseRefs) {
       const link = document.createElement("a");
       link.className = "page-link lx-summary-ref";
       link.href = ref.page_url;
-      link.textContent = `${ref.clause_type || "Clause"} · page ${ref.page_number}`;
-      link.setAttribute("aria-label", `Open ${ref.clause_type || "clause"}, page ${ref.page_number}`);
+      const label = ref.clause_number ? `Clause ${ref.clause_number}` : (ref.clause_type || "Clause");
+      link.textContent = label;
+      link.setAttribute("aria-label", `Open ${label}, page ${ref.page_number} for paragraph ${index + 1}`);
       link.addEventListener("click", event => {
         event.preventDefault();
         openPdfPage(ref.page_url, ref.page_number, item);
       });
       refs.append(link);
     }
-    content.append(refs);
-    item.append(number, content);
+    if (clauseRefs.length) {
+      const pageNumbers = [...new Set(clauseRefs.map(ref => Number(ref.page_number)).filter(Number.isFinite))].sort((a, b) => a - b);
+      const pageSummary = document.createElement("span");
+      pageSummary.className = "lx-summary-pages";
+      pageSummary.textContent = pageNumbers.length
+        ? `Pages ${pageNumbers.join(", ")}`
+        : "Source pages";
+      const clauseDetails = document.createElement("details");
+      clauseDetails.className = "lx-summary-clause-details";
+      const clauseToggle = document.createElement("summary");
+      clauseToggle.textContent = `Show clauses (${clauseRefs.length})`;
+      refs.prepend(pageSummary);
+      clauseDetails.append(clauseToggle, refs);
+      sourcesContent.append(clauseDetails);
+    }
     summaryPoints.append(item);
   }
+  if (sourcesContent.children.length) summaryPoints.append(sources);
 }
 
 async function pollSummary() {

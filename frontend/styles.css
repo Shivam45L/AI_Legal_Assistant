@@ -703,3 +703,15 @@ h1, .auth-story h1 { margin: 5px 0 8px; font-family: var(--serif); font-size: cl
     transition: none;
   }
 }
+
+.summary-paragraph { max-width: 80ch; margin: 0; line-height: 1.75; overflow-wrap: anywhere; }
+.lx-summary-sources { margin-top: 12px; padding-top: 14px; border-top: 1px solid #dedbd3; }
+.lx-summary-sources-toggle { padding: 0; border: 0; background: transparent; color: var(--green); cursor: pointer; font: inherit; font-size: 13px; font-weight: 600; }
+.lx-summary-sources-toggle::after { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 0 3px 9px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); transition: transform .18s ease; }
+.lx-summary-sources-toggle[aria-expanded="true"]::after { margin-bottom: -1px; transform: rotate(225deg); }
+.lx-summary-sources-content { display: grid; gap: 10px; margin-top: 12px; }
+.lx-summary-pages { padding: 5px 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-soft); color: var(--muted); font-size: 12px; font-weight: 600; }
+.lx-summary-clause-details { display: grid; gap: 8px; }
+.lx-summary-clause-details > summary { width: fit-content; color: var(--green); cursor: pointer; font-size: 12px; font-weight: 600; }
+.lx-summary-clause-details .summary-refs { margin-top: 0; }
+.lx-summary-sources .summary-refs { align-items: center; }
