@@ -974,6 +974,7 @@ const pageRoutes = {
   "/dashboard": { view: "dashboardPage", title: "Dashboard", dashboard: true },
   "/my-documents": { view: "documentsPage", title: "My documents" },
   "/document-analysis": { view: "analysisPage", title: "AI document analysis" },
+  "/find-clause": { view: "findClausePage", title: "Find a clause" },
   "/legal-assistant": { view: "assistantPage", title: "Legal assistant" },
   "/risk-assessment": { view: "riskPage", title: "Risk assessment" },
   "/document-comparison": { view: "comparisonPage", title: "Compare documents" },
@@ -2384,3 +2385,66 @@ emailDialog.addEventListener("close", () => {
 });
 
 initializePage();
+
+
+document.querySelector("#findClauseForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  const status = document.querySelector("#findClauseStatus");
+  const results = document.querySelector("#findClauseResults");
+  const button = document.querySelector("#findClauseButton");
+  const query = document.querySelector("#findClauseQuery").value.trim();
+  results.replaceChildren();
+  if (!activeDocumentId || !ready) {
+    status.textContent = "Select a ready document first.";
+    return;
+  }
+  if (!query) return;
+  const documentId = activeDocumentId;
+  button.disabled = true;
+  status.textContent = "Finding clauses…";
+  try {
+    const response = await apiFetch("/documents/" + documentId + "/clauses/find", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({query}),
+    });
+    if (!response.ok) throw new Error("Could not find clauses. Please try again.");
+    const data = await response.json();
+    if (activeDocumentId !== documentId) {
+      status.textContent = "Document changed. Search again.";
+      return;
+    }
+    status.textContent = data.clauses.length ? "Matching clauses" : "No matching clauses found.";
+    for (const clause of data.clauses) {
+      const card = document.createElement("article");
+      card.className = "summary-point";
+      const brief = document.createElement("p");
+      brief.textContent = clause.brief;
+      const original = document.createElement("p");
+      original.style.whiteSpace = "pre-wrap";
+      original.textContent = clause.text;
+      card.append(brief);
+      if (clause.text.length > 600) {
+        const preview = document.createElement("p");
+        preview.textContent = clause.text.slice(0, 250) + "…";
+        const details = document.createElement("details");
+        const label = document.createElement("summary");
+        label.textContent = "Show full clause";
+        details.append(label, original);
+        card.append(preview, details);
+      } else card.append(original);
+      const link = document.createElement("a");
+      link.href = clause.page_url;
+      link.textContent = "Page " + clause.page_number;
+      link.addEventListener("click", event => {
+        event.preventDefault();
+        openPdfPage(clause.page_url, clause.page_number, card);
+      });
+      card.append(link);
+      results.append(card);
+    }
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});

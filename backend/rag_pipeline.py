@@ -1990,3 +1990,53 @@ def run_document_comparison(comparison_id: uuid.UUID, user_id: str) -> None:
                 comparison.error_message = workflow_error_message(exc)
                 db.commit()
         raise
+
+
+def find_document_clauses(document_id: uuid.UUID, user_id: str, query: str) -> dict:
+    """Find source clauses by label, falling back to the document search index."""
+    with SessionLocal() as db:
+        document = db.scalar(select(Document).where(
+            Document.id == document_id, Document.user_id == user_id
+        ))
+        if document is None:
+            raise DocumentNotFound
+        if document.status != "Ready":
+            raise DocumentNotReady
+        scope = select(Clause).where(
+            Clause.document_id == document_id, Clause.user_id == user_id
+        )
+        label = classify_clause(query)
+        clauses = []
+        if label != "other":
+            clauses = db.scalars(scope.where(Clause.clause_type == label).order_by(
+                Clause.page_number, Clause.clause_order
+            )).all()
+        if not clauses:
+            if embedder is None:
+                raise RuntimeError("Embedding model has not been initialized")
+            vector = embedder.encode([query], normalize_embeddings=True)[0].tolist()
+            found = chunks_collection.query(
+                query_embeddings=[vector], n_results=TOP_K,
+                where={"$and": [{"user_id": user_id}, {"document_id": str(document_id)}]},
+                include=["metadatas"],
+            )
+            ids = list(dict.fromkeys(
+                uuid.UUID(item["clause_id"]) for item in found["metadatas"][0]
+            ))
+            if ids:
+                rows = db.scalars(scope.where(Clause.id.in_(ids))).all()
+                by_id = {row.id: row for row in rows}
+                clauses = [by_id[cid] for cid in ids if cid in by_id]
+        results = []
+        for clause in clauses:
+            brief = _map_clause_summary(
+                clause.id, clause.page_number, clause.clause_type, clause.full_text
+            )
+            results.append({
+                "clause_id": str(clause.id), "clause_type": clause.clause_type,
+                "text": clause.full_text,
+                "brief": "" if brief.upper() == "SKIP" else brief,
+                "page_number": clause.page_number,
+                "page_url": f"/documents/{document_id}/pages/{clause.page_number}",
+            })
+        return {"clauses": results}

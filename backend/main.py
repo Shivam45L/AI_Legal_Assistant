@@ -176,6 +176,7 @@ def home(request: Request):
 @app.get("/dashboard", include_in_schema=False)
 @app.get("/my-documents", include_in_schema=False)
 @app.get("/document-analysis", include_in_schema=False)
+@app.get("/find-clause", include_in_schema=False)
 @app.get("/legal-assistant", include_in_schema=False)
 @app.get("/risk-assessment", include_in_schema=False)
 @app.get("/document-comparison", include_in_schema=False)
@@ -783,3 +784,31 @@ async def send_email(payload: EmailSendRequest, request: Request, background: Ba
 
 
 app.include_router(email_router)
+
+
+class ClauseLookupRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=500)
+
+    @field_validator("query")
+    @classmethod
+    def validate_query(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Enter a clause type or topic.")
+        return value.strip()
+
+
+@app.post("/documents/{document_id}/clauses/find")
+async def find_clauses(document_id: uuid.UUID, payload: ClauseLookupRequest,
+                       user_id: Annotated[str, Depends(current_user_id)]):
+    try:
+        return await run_in_threadpool(
+            rag_pipeline.find_document_clauses, document_id, user_id, payload.query
+        )
+    except rag_pipeline.DocumentNotFound as exc:
+        raise HTTPException(404, "Document not found") from exc
+    except rag_pipeline.DocumentNotReady as exc:
+        raise HTTPException(409, "Select a ready document first.") from exc
+    except rag_pipeline.GroqRateLimitError as exc:
+        raise HTTPException(429, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(503, "Clause lookup could not complete. Please try again.") from exc
