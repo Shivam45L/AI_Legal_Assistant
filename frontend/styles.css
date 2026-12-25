@@ -52,6 +52,18 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 [hidden], .hidden { display: none !important; }
 
 /* Shared application shell */
+.lx-review-context { display: none; }
+@media (min-width: 851px) {
+  body.review-route #activeDocumentContext { display: none; }
+  .lx-review-context { display: block; margin: -8px 0 22px; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
+  .lx-review-document { display: flex; min-width: 0; align-items: center; gap: 12px; }
+  .lx-review-document + .lx-review-document { margin-top: 10px; }
+  .lx-review-document strong { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; font-weight: 600; }
+  .lx-review-document > span:first-child { color: var(--muted); min-width: 82px; font-size: 12px; }
+  .lx-review-document .button { min-height: 34px; padding: 6px 10px; font-size: 12px; }
+  #reviewDocumentMessage { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+  #reviewDocumentMessage:empty { display: none; }
+}
 .app-shell { min-height: 100vh; }
 .sidebar { position: fixed; inset: 0 auto 0 0; z-index: 20; display: flex; width: var(--sidebar-width); flex-direction: column; padding: 26px 18px 20px; border-right: 1px solid var(--line); background: var(--surface); }
 .brand { display: inline-flex; align-items: center; gap: 11px; color: var(--ink); text-decoration: none; }

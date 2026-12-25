@@ -121,6 +121,78 @@ let sourceBlobDocumentId = null;
 let sourceBlobPageNumber = null;
 let sourcePageRequestId = 0;
 const DOCUMENT_STORAGE_KEY = "lexai.activeDocumentId";
+let reviewStage = "";
+let reviewStageDocument = null;
+let reviewRetryBusy = false;
+let reviewActionError = "";
+
+function renderReviewContext() {
+  const path = window.location.pathname.replace(/\/+$/, "") || "/";
+  const comparison = path === "/document-comparison";
+  const reviewing = comparison || ["/document-analysis", "/find-clause", "/legal-assistant", "/risk-assessment"].includes(path);
+  document.body.classList.toggle("review-route", reviewing);
+  const context = document.querySelector("#reviewContext");
+  context.hidden = !reviewing;
+  if (!reviewing) return;
+  const rows = document.querySelector("#reviewDocumentRows");
+  const message = document.querySelector("#reviewDocumentMessage");
+  rows.replaceChildren();
+  const selected = activeDocumentId ? {
+    ...knownDocuments.find(item => item.document_id === activeDocumentId),
+    document_id: activeDocumentId, filename: documentName.textContent, status: documentStatus.textContent,
+  } : null;
+  const entries = comparison
+    ? [["Document A", knownDocuments.find(item => item.document_id === compareDocumentA.value), compareDocumentA],
+       ["Document B", knownDocuments.find(item => item.document_id === compareDocumentB.value), compareDocumentB]]
+    : [["Reviewing", selected, null]];
+  for (const [label, item, select] of entries) {
+    const row = document.createElement("div");
+    row.className = "lx-review-document";
+    const caption = document.createElement("span");
+    caption.textContent = label;
+    const name = document.createElement("strong");
+    name.textContent = item?.filename || "No document selected";
+    row.append(caption, name);
+    if (item) row.append(dashboardStatusLabel(item.status));
+    if (item?.status === "Error" && !comparison) {
+      const retry = document.createElement("button");
+      retry.className = "button button-quiet";
+      retry.type = "button";
+      retry.textContent = reviewRetryBusy ? "Retrying…" : "Retry";
+      retry.disabled = reviewRetryBusy;
+      retry.addEventListener("click", async () => {
+        reviewRetryBusy = true;
+        reviewActionError = "";
+        renderReviewContext();
+        try { await retryDocument(item); }
+        finally { reviewRetryBusy = false; renderReviewContext(); }
+      });
+      row.append(retry);
+    }
+    const change = document.createElement("button");
+    change.className = "button button-quiet";
+    change.type = "button";
+    change.textContent = item ? (comparison ? "Change" : "Change document") : "Choose document";
+    change.setAttribute("aria-label", (item ? "Change " : "Choose ") + (comparison ? label : "document"));
+    change.addEventListener("click", () => {
+      if (select) {
+        select.scrollIntoView({ block: "center" });
+        select.focus({ preventScroll: true });
+      } else {
+        globalDocumentSearch.value = "";
+        globalSearchButton.click();
+      }
+    });
+    row.append(change);
+    rows.append(row);
+  }
+  message.textContent = comparison
+    ? (compareDocumentA.value && compareDocumentA.value === compareDocumentB.value ? "Choose two different versions." :
+      entries.some(([, item]) => !item || item.status !== "Ready") ? "Choose two ready PDFs to compare." : "")
+    : reviewActionError || (!selected ? "Choose a document to begin your review." :
+      selected.status === "Processing" ? (reviewStageDocument === activeDocumentId && reviewStage ? reviewStage + " · " : "") + "Review tools will be available when processing finishes." :
+      selected.status === "Error" ? "Processing failed. Retry this PDF or choose another document." : "");
+}
 
 function readSetting(key) {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -170,6 +242,8 @@ function setStatus(status) {
   updateAssistantAvailability();
   summarizeButton.disabled = !ready;
   analyzeIssuesButton.disabled = !ready || !perspectiveInput.value;
+  if (status !== "Processing") reviewStage = "";
+  renderReviewContext();
 }
 
 function updateAssistantAvailability() {
@@ -227,6 +301,7 @@ function updateCompareButton() {
   const a = byId.get(compareDocumentA.value);
   const b = byId.get(compareDocumentB.value);
   compareButton.disabled = !a || !b || a.document_id === b.document_id || a.status !== "Ready" || b.status !== "Ready";
+  renderReviewContext();
 }
 
 swapComparisonButton.addEventListener("click", () => {
@@ -859,6 +934,8 @@ function renderDocuments() {
 function selectDocument(item) {
   const selectedDocumentChanged = activeDocumentId !== item.document_id;
   activeDocumentId = item.document_id;
+  reviewStage = "";
+  reviewActionError = "";
   renderUploadProgress(null);
   saveSetting(DOCUMENT_STORAGE_KEY, activeDocumentId);
   documentName.textContent = item.filename;
@@ -883,11 +960,19 @@ function selectDocument(item) {
   if (item.status === "Processing") updateStatus();
 }
 
-async function refreshUploadTaskProgress(taskId) {
+async function refreshUploadTaskProgress(taskId, documentId = activeDocumentId) {
   if (!taskId) return;
   try {
     const response = await apiFetch(`/tasks/${encodeURIComponent(taskId)}`);
-    if (response.ok) renderUploadProgress(await response.json());
+    if (response.ok) {
+      const state = await response.json();
+      renderUploadProgress(state);
+      if (documentId === activeDocumentId) {
+        reviewStage = state.message || (state.status === "Queued" ? "Queued for processing" : "");
+        reviewStageDocument = documentId;
+        renderReviewContext();
+      }
+    }
   } catch {
     // Document status polling remains available if task progress is unavailable.
   }
@@ -895,7 +980,7 @@ async function refreshUploadTaskProgress(taskId) {
 
 async function watchDocumentProcessing(documentId, taskId = null) {
   while (true) {
-    await refreshUploadTaskProgress(taskId);
+    await refreshUploadTaskProgress(taskId, documentId);
     const response = await apiFetch(`/documents/${documentId}`);
     const state = await response.json();
     if (!response.ok) throw new Error(state.detail || "Could not get document status");
@@ -933,6 +1018,10 @@ async function retryDocument(item) {
     await watchDocumentProcessing(item.document_id, state.task_id);
   } catch {
     if (button) button.disabled = false;
+    if (activeDocumentId === item.document_id) {
+      reviewActionError = "Could not restart processing. Please try again.";
+      renderReviewContext();
+    }
     setDocumentActionError("Could not restart processing. Please try again.");
   }
 }
@@ -1058,6 +1147,7 @@ function activateCurrentView() {
   });
   document.title = `${route.title} — JurisAI`;
   document.body.classList.toggle("dashboard-route", Boolean(route.dashboard));
+  renderReviewContext();
   syncDashboardRefreshTimer();
   return true;
 }
@@ -1114,6 +1204,7 @@ async function initializePage() {
       ready = false;
       removeSetting(DOCUMENT_STORAGE_KEY);
       activeDocumentContext.classList.add("hidden");
+      renderReviewContext();
     }
     await restoreCurrentPageData();
   }
@@ -2116,12 +2207,14 @@ function renderLatestCitationChips(citations, selectFirst = true) {
 }
 
 async function updateStatus(taskId = null) {
-  while (activeDocumentId) {
-    await refreshUploadTaskProgress(taskId);
+  const documentId = activeDocumentId;
+  while (documentId && activeDocumentId === documentId) {
+    await refreshUploadTaskProgress(taskId, documentId);
     try {
-      const response = await apiFetch(`/documents/${activeDocumentId}`);
+      const response = await apiFetch(`/documents/${documentId}`);
       if (!response.ok) throw new Error("Could not get document status");
       const document = await response.json();
+      if (activeDocumentId !== documentId) return;
       setStatus(document.status);
       if (document.status === "Ready") {
         renderUploadProgress(taskId ? { status: "Success", progress: 100 } : null);
@@ -2137,6 +2230,9 @@ async function updateStatus(taskId = null) {
         return;
       }
     } catch {
+      if (activeDocumentId !== documentId) return;
+      reviewActionError = "Could not refresh processing status. Choose the document again to retry.";
+      renderReviewContext();
       renderUploadProgress({ status: "Error" });
       setDocumentActionError("Could not check document status. Please refresh the library.");
       return;

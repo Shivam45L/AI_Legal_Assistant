@@ -40,6 +40,10 @@
 
         </div>
       </header>
+      <section id="reviewContext" class="lx-review-context" aria-label="Documents being reviewed" hidden>
+        <div id="reviewDocumentRows"></div>
+        <p id="reviewDocumentMessage" role="status"></p>
+      </section>
       <dialog id="documentSearchDialog" class="search-dialog" aria-labelledby="globalSearchTitle">
         <div class="search-dialog-head"><h2 id="globalSearchTitle">Search your documents</h2><button id="closeSearchButton" class="icon-button" type="button" aria-label="Close search">×</button></div>
         <label class="search-dialog-input"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg><input id="globalDocumentSearch" type="search" placeholder="Search document names..." autocomplete="off" aria-label="Search document names"><kbd>ESC</kbd></label>
