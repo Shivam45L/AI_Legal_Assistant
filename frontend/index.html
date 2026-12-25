@@ -176,6 +176,10 @@
         <div id="assistantLayout" class="lx-assistant-layout" data-active-panel="chat">
           <article id="chatPanel" class="panel assistant-panel lx-chat-card" role="tabpanel" aria-labelledby="chatViewTab" tabindex="0">
             <div class="lx-chat-heading"><span class="lx-chat-heading-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg></span><div><h2>Ask about this document</h2></div></div>
+            <div class="lx-chat-memory">
+              <span id="chatMemoryStatus" role="status">Remembers the last 5 exchanges for this PDF.</span>
+              <button id="newChatButton" class="button button-quiet" type="button" disabled>+ New Chat</button>
+            </div>
             <div id="conversation" class="conversation lx-conversation"><div class="welcome-card lx-welcome-card"><span class="welcome-mark lx-welcome-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg></span><h3>Start with a question</h3><p>Ask about a payment term, termination right, or another point in the selected PDF.</p></div></div>
             <div class="lx-prompt-row" aria-label="Suggested questions">
               <button class="lx-prompt-chip" type="button">Termination rights</button>

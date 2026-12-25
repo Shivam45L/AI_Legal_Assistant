@@ -12,6 +12,12 @@ const uploadProgress = document.querySelector("#uploadProgress");
 const uploadProgressLabel = document.querySelector("#uploadProgressLabel");
 const uploadProgressPercent = document.querySelector("#uploadProgressPercent");
 const questionForm = document.querySelector("#questionForm");
+const newChatButton = document.querySelector("#newChatButton");
+const chatMemoryStatus = document.querySelector("#chatMemoryStatus");
+const chatHint = chatMemoryStatus.textContent;
+const welcomeCard = document.querySelector("#conversation .welcome-card").cloneNode(true);
+let chatVersion = 0;
+let chatBusy = false;
 const questionInput = document.querySelector("#question");
 const askButton = document.querySelector("#askButton");
 const assistantUnavailable = document.querySelector("#assistantUnavailable");
@@ -153,6 +159,12 @@ function setStatus(status) {
   if (status === "Processing") statusDot.classList.add("processing");
   if (status === "Error") statusDot.classList.add("error");
   ready = status === "Ready";
+  if (document.querySelector("#assistantPage").classList.contains("active")) {
+    chatVersion++;
+    chatBusy = false;
+    questionInput.value = "";
+    if (ready) loadChat();
+  }
   syncClauseSearch();
   askButton.disabled = !ready;
   updateAssistantAvailability();
@@ -164,9 +176,51 @@ function updateAssistantAvailability() {
   if (!assistantUnavailable) return;
   const canAsk = Boolean(activeDocumentId && ready);
   assistantUnavailable.hidden = canAsk;
-  questionInput.disabled = !canAsk;
-  askButton.disabled = !canAsk;
+  questionInput.disabled = !canAsk || chatBusy;
+  askButton.disabled = !canAsk || chatBusy;
+  newChatButton.disabled = !canAsk || chatBusy;
 }
+
+async function loadChat(reset = false) {
+  const version = ++chatVersion;
+  chatBusy = true;
+  updateAssistantAvailability();
+  chatMemoryStatus.textContent = reset ? "Clearing chat…" : "Loading chat…";
+  try {
+    const response = await apiFetch("/documents/" + activeDocumentId + "/chat", {
+      method: reset ? "DELETE" : "GET", cache: "no-store",
+    });
+    if (!response.ok) throw new Error();
+    const turns = reset ? [] : (await response.json()).turns;
+    if (version !== chatVersion) return;
+    clearAssistantSource(true);
+    currentCitationsList = null;
+    conversation.replaceChildren(welcomeCard.cloneNode(true));
+    for (const turn of turns) {
+      addMessage(turn.question, "user");
+      addMessage(turn.answer, "assistant", turn.citations);
+    }
+    currentCitations = turns.at(-1)?.citations || [];
+    if (currentCitations.length) renderLatestCitationChips(currentCitations);
+    if (reset) {
+      questionInput.value = "";
+      questionInput.style.height = "auto";
+      setAssistantTab("chat");
+    }
+    chatMemoryStatus.textContent = chatHint;
+  } catch {
+    if (version === chatVersion) chatMemoryStatus.textContent = reset
+      ? "Chat could not be cleared. Try again." : "Could not load recent messages.";
+  } finally {
+    if (version === chatVersion) {
+      chatBusy = false;
+      updateAssistantAvailability();
+      if (reset) questionInput.focus();
+    }
+  }
+}
+
+newChatButton.addEventListener("click", () => loadChat(true));
 
 function updateCompareButton() {
   const byId = new Map(knownDocuments.map(document => [document.document_id, document]));
@@ -2159,7 +2213,9 @@ uploadForm.addEventListener("submit", async event => {
 questionForm.addEventListener("submit", async event => {
   event.preventDefault();
   const question = questionInput.value.trim();
-  if (!question || !activeDocumentId || !ready) return;
+  if (!question || !activeDocumentId || !ready || chatBusy) return;
+  const version = chatVersion;
+  chatBusy = true;
   addMessage(question, "user");
   questionInput.value = "";
   const documentId = activeDocumentId;
@@ -2181,6 +2237,8 @@ questionForm.addEventListener("submit", async event => {
     }
     if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Could not get an answer. Please try again.");
     if (activeDocumentId !== documentId || !pending.row.isConnected) return;
+    chatMemoryStatus.textContent = result.memory_saved === false
+      ? "This exchange wasn’t saved. Include context in your next question." : chatHint;
     const answer = result.answer || "not found";
     clearAssistantSource();
     currentCitations = result.citations || [];
@@ -2196,7 +2254,11 @@ questionForm.addEventListener("submit", async event => {
     pending.bubble.textContent = error.message;
     clearAssistantSource();
   } finally {
-    askButton.disabled = !ready;
+    if (version === chatVersion) {
+      chatBusy = false;
+      updateAssistantAvailability();
+      if (assistantLayout.dataset.activePanel === "chat") questionInput.focus();
+    }
   }
 });
 

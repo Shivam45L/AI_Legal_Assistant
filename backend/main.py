@@ -322,9 +322,35 @@ class Question(BaseModel):
     document_id: uuid.UUID
 
 
+@app.api_route("/documents/{document_id}/chat", methods=["GET", "DELETE"])
+async def document_chat(document_id: uuid.UUID, request: Request, user_id: Annotated[str, Depends(current_user_id)]):
+    try:
+        await run_in_threadpool(rag_pipeline.get_document_status, document_id, user_id)
+    except rag_pipeline.DocumentNotFound as exc:
+        raise HTTPException(404, "Document not found") from exc
+    key = cache_service.chat_key(user_id, document_id)
+    if request.method == "DELETE":
+        if not await cache_service.reset_chat(key):
+            raise HTTPException(503, "Could not clear chat. Try again.")
+        return Response(status_code=204)
+    chat = await cache_service.read_chat(key)
+    if chat is None:
+        raise HTTPException(503, "Chat memory is unavailable.")
+    return JSONResponse({"turns": chat["turns"]}, headers={"Cache-Control": "no-store"})
+
+
 @app.post("/questions")
 async def ask_question(payload: Question, user_id: Annotated[str, Depends(current_user_id)]):
     try:
+        fingerprint = await run_in_threadpool(
+            rag_pipeline.get_document_cache_version, payload.document_id, user_id
+        )
+        memory_key = cache_service.chat_key(user_id, payload.document_id)
+        chat = await cache_service.read_chat(memory_key)
+        history = [
+            {"question": turn["question"], "answer": turn["answer"]}
+            for turn in chat["turns"]
+        ] if chat else []
         key = cache_service.rag_cache_key(
             user_id,
             str(payload.document_id),
@@ -332,9 +358,8 @@ async def ask_question(payload: Question, user_id: Annotated[str, Depends(curren
             model=rag_pipeline.LLM_MODEL,
             top_k=rag_pipeline.TOP_K,
             embedding_model=rag_pipeline.EMBEDDING_MODEL,
-            source_fingerprint=await run_in_threadpool(
-                rag_pipeline.get_document_cache_version, payload.document_id, user_id
-            ),
+            source_fingerprint=fingerprint,
+            history=history,
         )
         # Validate ownership and readiness even on a cache hit; Redis is only an accelerator.
         document_state = await run_in_threadpool(
@@ -342,14 +367,14 @@ async def ask_question(payload: Question, user_id: Annotated[str, Depends(curren
         )
         if document_state["status"] != "Ready":
             raise rag_pipeline.DocumentNotReady
-        cached = await cache_service.get_json(key)
-        if cached is not None:
-            return cached
-        answer = await run_in_threadpool(
-            rag_pipeline.answer_question, payload.document_id, user_id, payload.question
-        )
-        await cache_service.set_json(key, answer, cache_service.RAG_CACHE_TTL_SECONDS)
-        return answer
+        answer = await cache_service.get_json(key)
+        if answer is None:
+            answer = await run_in_threadpool(
+                rag_pipeline.answer_question, payload.document_id, user_id, payload.question, history
+            )
+            await cache_service.set_json(key, answer, cache_service.RAG_CACHE_TTL_SECONDS)
+        saved = chat is not None and await cache_service.append_turn(memory_key, chat, payload.question, answer)
+        return {**answer, "memory_saved": saved}
     except rag_pipeline.DocumentNotFound as exc:
         raise HTTPException(404, "Document not found") from exc
     except rag_pipeline.DocumentNotReady as exc:

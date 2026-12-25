@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import uuid
 from typing import Any
 
 from . import redis_client
@@ -23,6 +24,8 @@ def _ttl_from_env(name: str, default: int) -> int:
 
 RAG_CACHE_TTL_SECONDS = _ttl_from_env("RAG_CACHE_TTL_SECONDS", 3600)
 SUMMARY_CACHE_TTL_SECONDS = _ttl_from_env("SUMMARY_CACHE_TTL_SECONDS", 86400)
+CHAT_TTL_SECONDS = _ttl_from_env("CHAT_TTL_SECONDS", 3600)
+CHAT_LIMIT = 5
 
 
 def _digest(value: str) -> str:
@@ -34,6 +37,45 @@ def _json_digest(value: dict[str, Any]) -> str:
     return _digest(normalized)
 
 
+def chat_key(user_id: str, document_id: str) -> str:
+    return f"{CACHE_NAMESPACE}:chat:{_digest(user_id)}:{_digest(str(document_id))}:recent"
+
+
+async def read_chat(key: str) -> dict | None:
+    try:
+        client = await redis_client.get_redis_client()
+        raw = await client.get(key)
+        return json.loads(raw) if raw else {"turns": []}
+    except Exception as exc:
+        logger.warning("Chat memory unavailable (%s)", type(exc).__name__)
+        return None
+
+
+async def reset_chat(key: str) -> bool:
+    # A new version prevents an older in-flight answer from reviving a cleared chat.
+    return await set_json(key, {"version": uuid.uuid4().hex, "turns": []}, CHAT_TTL_SECONDS)
+
+
+async def append_turn(key: str, chat: dict, question: str, result: dict) -> bool:
+    turn = {"question": question, "answer": result["answer"], "citations": result.get("citations", [])}
+    updated = {"version": uuid.uuid4().hex, "turns": [*chat["turns"], turn][-CHAT_LIMIT:]}
+    try:
+        client = await redis_client.get_redis_client()
+        async with client.pipeline() as pipe:
+            await pipe.watch(key)
+            raw = await pipe.get(key)
+            current = json.loads(raw) if raw else {}
+            if current.get("version") != chat.get("version"):
+                return False
+            pipe.multi()
+            pipe.set(key, json.dumps(updated), ex=CHAT_TTL_SECONDS)
+            await pipe.execute()
+        return True
+    except Exception as exc:
+        logger.warning("Chat memory write failed (%s)", type(exc).__name__)
+        return False
+
+
 def rag_cache_key(
     user_id: str,
     document_id: str,
@@ -43,6 +85,7 @@ def rag_cache_key(
     top_k: int,
     embedding_model: str,
     source_fingerprint: str = "",
+    history: list | None = None,
 ) -> str:
     """Build a key that scopes by user, document, question, and answer settings.
 
@@ -56,7 +99,8 @@ def rag_cache_key(
         "top_k": int(top_k),
         "embedding_model": embedding_model,
         "source_fingerprint": source_fingerprint,
-        "prompt_version": 2,
+        "prompt_version": 3,
+        "history": history or [],
     })
     return f"{CACHE_NAMESPACE}:rag:{scope_user}:{scope_document}:{scope_query}"
 
@@ -111,7 +155,7 @@ async def invalidate_document_cache(user_id: str, document_id: str) -> int:
         user_scope = _digest(user_id)
         document_scope = _digest(str(document_id))
         deleted = 0
-        for kind in ("rag", "summary"):
+        for kind in ("rag", "summary", "chat"):
             pattern = f"{CACHE_NAMESPACE}:{kind}:{user_scope}:{document_scope}:*"
             batch: list[str] = []
             async for key in client.scan_iter(match=pattern, count=200):

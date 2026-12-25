@@ -401,6 +401,8 @@ h1, .auth-story h1 { margin: 5px 0 8px; font-family: var(--serif); font-size: cl
 .lx-chat-heading, .lx-source-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .lx-chat-heading h2, .lx-source-header h2 { margin: 0; font-family: var(--serif); font-size: 23px; font-weight: 500; }
 .lx-chat-heading p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+.lx-chat-memory { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--muted); }
+.lx-chat-memory .button { flex: none; min-height: 34px; padding: 6px 10px; font-size: 13px; }
 .lx-chat-heading-icon { display: grid; width: 40px; height: 40px; flex: 0 0 40px; place-items: center; border-radius: 8px; background: var(--green-soft); color: var(--green); }
 .lx-welcome-card { max-width: 460px; margin: auto; text-align: center; }
 .lx-welcome-card h3 { font-family: var(--serif); font-weight: 500; }
