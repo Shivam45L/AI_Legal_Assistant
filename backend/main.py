@@ -788,6 +788,7 @@ app.include_router(email_router)
 
 class ClauseLookupRequest(BaseModel):
     query: str = Field(min_length=1, max_length=500)
+    include_briefs: bool = True
 
     @field_validator("query")
     @classmethod
@@ -802,7 +803,7 @@ async def find_clauses(document_id: uuid.UUID, payload: ClauseLookupRequest,
                        user_id: Annotated[str, Depends(current_user_id)]):
     try:
         return await run_in_threadpool(
-            rag_pipeline.find_document_clauses, document_id, user_id, payload.query
+            rag_pipeline.find_document_clauses, document_id, user_id, payload.query, payload.include_briefs
         )
     except rag_pipeline.DocumentNotFound as exc:
         raise HTTPException(404, "Document not found") from exc

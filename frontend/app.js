@@ -108,6 +108,7 @@ let documentsRefreshInFlight = false;
 let dashboardRenderSequence = 0;
 let documentListLoadFailed = false;
 let currentCitations = [];
+let currentCitationsList = null;
 let currentCitationIndex = -1;
 let sourceBlobUrl = null;
 let sourceBlobDocumentId = null;
@@ -152,6 +153,7 @@ function setStatus(status) {
   if (status === "Processing") statusDot.classList.add("processing");
   if (status === "Error") statusDot.classList.add("error");
   ready = status === "Ready";
+  syncClauseSearch();
   askButton.disabled = !ready;
   updateAssistantAvailability();
   summarizeButton.disabled = !ready;
@@ -271,6 +273,7 @@ function renderGlobalSearch() {
     result.addEventListener("click", () => {
       selectDocument(item);
       documentSearchDialog.close();
+      restoreCurrentPageData();
     });
     globalSearchResults.append(result);
   });
@@ -442,16 +445,11 @@ function renderContinueCard(selectedDocument) {
   continuePanel.classList.add("lx-continue-card");
   const heading = document.createElement("div");
   heading.className = "dashboard-panel-heading";
-  const titleGroup = document.createElement("div");
-  const eyebrow = document.createElement("p");
-  eyebrow.className = "eyebrow";
-  eyebrow.textContent = "SELECTED DOCUMENT";
   const title = document.createElement("h2");
   title.className = "lx-card-title";
   title.id = "continueTitle";
-  title.textContent = "Continue where you left off";
-  titleGroup.append(eyebrow, title);
-  heading.append(titleGroup);
+  title.textContent = "Continue review";
+  heading.append(title);
   continuePanel.append(heading);
 
   if (!selectedDocument) {
@@ -473,16 +471,13 @@ function renderContinueCard(selectedDocument) {
   pdfBadge.textContent = "PDF";
   const documentInfo = document.createElement("div");
   documentInfo.className = "lx-selected-info";
-  const documentEyebrow = document.createElement("p");
-  documentEyebrow.className = "eyebrow";
-  documentEyebrow.textContent = "SELECTED DOCUMENT";
-  const documentTitle = document.createElement("h2");
+  const documentTitle = document.createElement("h3");
   documentTitle.className = "dashboard-selected-name lx-document-title";
   documentTitle.textContent = selectedDocument.filename;
   const meta = document.createElement("div");
   meta.className = "dashboard-selected-meta lx-selected-meta";
   meta.append(dashboardStatusLabel(selectedDocument.status), dashboardUploadedDate(selectedDocument));
-  documentInfo.append(documentEyebrow, documentTitle, meta);
+  documentInfo.append(documentTitle, meta);
   documentBlock.append(pdfBadge, documentInfo);
   const changeLink = document.createElement("a");
   changeLink.className = "button button-quiet lx-change-document";
@@ -490,7 +485,15 @@ function renderContinueCard(selectedDocument) {
   changeLink.textContent = "Change document";
   const documentHead = document.createElement("div");
   documentHead.className = "lx-document-head";
-  documentHead.append(documentBlock, changeLink);
+  const findLink = document.createElement("a");
+  findLink.href = "/find-clause";
+  findLink.className = "button button-quiet";
+  findLink.textContent = "Find a clause";
+  const tools = document.createElement("div");
+  tools.className = "lx-document-tools";
+  if (selectedDocument.status === "Ready") tools.append(findLink);
+  tools.append(changeLink);
+  documentHead.append(documentBlock, tools);
   continuePanel.append(documentHead);
 
   const actions = document.createElement("nav");
@@ -807,11 +810,12 @@ function selectDocument(item) {
   documentName.textContent = item.filename;
   activeDocumentContext.classList.remove("hidden");
   setStatus(item.status);
-  summaryStatus.textContent = "Summarize this selected document when ready.";
+  summaryStatus.textContent = ready ? "" : "Select a ready document first.";
   summaryPoints.replaceChildren();
   emailSummaryButton.disabled = true;
   issueFlags.replaceChildren();
   extractedValues.textContent = "No values extracted yet.";
+  showIssueProgress({});
   issueStatus.textContent = "Choose Client or Vendor, then review risks.";
   clearAssistantSource(selectedDocumentChanged);
   conversation.replaceChildren();
@@ -1035,17 +1039,20 @@ async function initializePage() {
   await loadDashboardGreeting();
   await refreshDocuments();
 
+  if (activeDocumentId) return;
   const savedDocumentId = readSetting(DOCUMENT_STORAGE_KEY);
   if (savedDocumentId) {
     try {
       const response = await apiFetch(`/documents/${savedDocumentId}`);
       if (!response.ok) throw new Error("Saved document selection is unavailable");
       const savedDocument = await response.json();
+      if (activeDocumentId) return;
       activeDocumentId = savedDocument.document_id;
       documentName.textContent = savedDocument.filename;
       documentStatus.textContent = savedDocument.status;
       activeDocumentContext.classList.remove("hidden");
       setStatus(savedDocument.status);
+      if (ready) summaryStatus.textContent = "";
       renderDocuments();
       if (savedDocument.status === "Processing") await updateStatus();
     } catch {
@@ -1056,6 +1063,7 @@ async function initializePage() {
     }
     await restoreCurrentPageData();
   }
+  if (!activeDocumentId) syncClauseSearch();
   if (window.location.pathname.replace(/\/+$/, "") === "/legal-assistant") {
     showSourceMessage(activeDocumentId
       ? "Select a citation to view its page."
@@ -1065,11 +1073,14 @@ async function initializePage() {
 }
 
 async function restoreCurrentPageData() {
+  const documentId = activeDocumentId;
+  const perspective = perspectiveInput.value;
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
   if (path === "/document-analysis" && activeDocumentId && ready) {
     try {
       const response = await apiFetch(`/documents/${activeDocumentId}/summary`);
       const state = await response.json();
+      if (activeDocumentId !== documentId) return;
       if (!response.ok) throw new Error(state.detail || "Could not load saved summary");
       if (state.status === "Ready") {
         renderSummary(state.points || []);
@@ -1088,10 +1099,11 @@ async function restoreCurrentPageData() {
     try {
       const response = await apiFetch(`/documents/${activeDocumentId}/issues?perspective=${encodeURIComponent(perspectiveInput.value)}`);
       const state = await response.json();
+      if (activeDocumentId !== documentId || perspectiveInput.value !== perspective) return;
       if (!response.ok) throw new Error(state.detail || "Could not load saved risk review");
       if (state.status === "Ready") {
         renderIssueAnalysis(state);
-        issueStatus.textContent = `${state.flags.length} issue(s) for the ${perspectiveInput.value} perspective.`;
+        issueStatus.textContent = `${state.flags.length} ${state.flags.length === 1 ? "finding" : "findings"} · ${perspective} review`;
       } else if (state.status === "Processing") {
         await pollIssueAnalysis();
       } else if (state.status === "Error") {
@@ -1112,7 +1124,7 @@ async function restoreCurrentPageData() {
       if (state.document_a_id !== compareDocumentA.value || state.document_b_id !== compareDocumentB.value) return;
       activeComparisonId = comparisonId;
       if (state.status === "Ready") {
-        comparisonStatus.textContent = `Saved comparison: ${state.results.length} clause result(s).`;
+        comparisonStatus.textContent = `Saved comparison: ${state.results.length} ${state.results.length === 1 ? "clause" : "clauses"}.`;
         renderComparison(state);
       } else if (state.status === "Processing") {
         await pollComparison(comparisonId);
@@ -1349,7 +1361,7 @@ function renderComparisonCard(result) {
       pageLink.textContent = `PAGE ${ref.page_number}`;
       pageLink.addEventListener("click", event => {
         event.preventDefault();
-        openPdfPage(ref.page_url, ref.page_number, source);
+        openPdfPage(ref.page_url, ref.page_number);
       });
       label.append(pageLink);
     } else {
@@ -1392,7 +1404,7 @@ async function pollComparison(comparisonId) {
     const state = await response.json();
     if (!response.ok) throw new Error(state.detail || "Could not get comparison status");
     if (state.status === "Ready") {
-      comparisonStatus.textContent = `Comparison ready: ${state.results.length} clause result(s).`;
+      comparisonStatus.textContent = `Comparison ready: ${state.results.length} ${state.results.length === 1 ? "clause" : "clauses"}.`;
       renderComparison(state);
       return;
     }
@@ -1422,7 +1434,7 @@ compareButton.addEventListener("click", async () => {
     activeComparisonId = state.comparison_id;
     saveSetting("lexai.activeComparisonId", activeComparisonId);
     if (state.status === "Ready") {
-      comparisonStatus.textContent = `Comparison ready: ${state.results.length} clause result(s).`;
+      comparisonStatus.textContent = `Comparison ready: ${state.results.length} ${state.results.length === 1 ? "clause" : "clauses"}.`;
       renderComparison(state);
     } else {
       await pollComparison(activeComparisonId);
@@ -1434,10 +1446,38 @@ compareButton.addEventListener("click", async () => {
   }
 });
 
+function severityName(flag) {
+  const key = String(flag.severity || "").trim().toLowerCase();
+  return { high: "High", medium: "Medium", low: "Low" }[key] || "Review";
+}
+
 function renderIssueAnalysis(state) {
   showIssueProgress(state);
   issueFlags.replaceChildren();
   const flags = Array.isArray(state.flags) ? state.flags : [];
+  if (flags.length) {
+    const filters = document.createElement("div");
+    filters.className = "lx-topic-list";
+    filters.setAttribute("role", "group");
+    filters.setAttribute("aria-label", "Filter findings by severity");
+    for (const level of ["All", "High", "Medium", "Low", "Review"]) {
+      const count = level === "All" ? flags.length : flags.filter(flag => severityName(flag) === level).length;
+      if (!count) continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "lx-filter-pill";
+      button.textContent = level + " (" + count + ")";
+      button.setAttribute("aria-pressed", String(level === "All"));
+      button.addEventListener("click", () => {
+        for (const option of filters.children) option.setAttribute("aria-pressed", String(option === button));
+        for (const card of issueFlags.querySelectorAll("[data-severity]")) {
+          card.hidden = level !== "All" && card.dataset.severity !== level;
+        }
+      });
+      filters.append(button);
+    }
+    issueFlags.append(filters);
+  }
   if (!flags.length) {
     const empty = document.createElement("p");
     empty.className = "lx-review-empty";
@@ -1461,15 +1501,9 @@ function renderIssueAnalysis(state) {
       metadata.append(category);
     }
     const severity = document.createElement("span");
-    const severityKey = String(flag.severity || "").trim().toLowerCase();
-    const severityLabels = {
-      high: { label: "High", className: "high" },
-      medium: { label: "Medium", className: "medium" },
-      low: { label: "Low", className: "low" },
-    };
-    const severityDisplay = severityLabels[severityKey] || { label: "Review", className: "unknown" };
-    severity.className = `severity severity-${severityDisplay.className} lx-severity-label`;
-    severity.textContent = severityDisplay.label;
+    card.dataset.severity = severityName(flag);
+    severity.className = "severity severity-" + card.dataset.severity.toLowerCase() + " lx-severity-label";
+    severity.textContent = card.dataset.severity;
     metadata.append(severity);
     heading.append(title, metadata);
     const description = document.createElement("p");
@@ -1488,14 +1522,17 @@ function renderIssueAnalysis(state) {
       card.append(evidence);
     }
     const references = Array.isArray(flag.references) ? flag.references : [];
+    const seenPages = new Set();
     for (const ref of references) {
+      if (seenPages.has(ref.page_number)) continue;
+      seenPages.add(ref.page_number);
       const link = document.createElement("a");
       link.className = "page-link issue-page-link lx-finding-page";
       link.href = ref.page_url;
       link.textContent = `Open source · page ${ref.page_number}`;
       link.addEventListener("click", event => {
         event.preventDefault();
-        openPdfPage(ref.page_url, ref.page_number, card);
+        openPdfPage(ref.page_url, ref.page_number);
       });
       card.append(link);
     }
@@ -1564,17 +1601,19 @@ function renderExtractedValues(records) {
 
 async function pollIssueAnalysis() {
   const perspective = perspectiveInput.value;
-  while (activeDocumentId && perspective === perspectiveInput.value) {
+  const documentId = activeDocumentId;
+  while (documentId && documentId === activeDocumentId && perspective === perspectiveInput.value) {
     const url = `/documents/${activeDocumentId}/issues?perspective=${encodeURIComponent(perspective)}`;
     const response = await apiFetch(url);
     const state = await response.json();
+    if (activeDocumentId !== documentId || perspective !== perspectiveInput.value) return;
     if (!response.ok) throw new Error(state.detail || "Could not read issue analysis status");
     showIssueProgress(state);
     issueStatus.textContent = state.status === "Processing"
       ? (state.progress?.total
         ? `${state.progress.completed} of ${state.progress.total} clauses reviewed · ${state.progress.percent}%`
         : "Reviewing clauses…") :
-      state.status === "Ready" ? `${state.flags.length} issue(s) found for the ${perspective} perspective.` :
+      state.status === "Ready" ? `${state.flags.length} ${state.flags.length === 1 ? "finding" : "findings"} · ${perspective} review` :
       state.status === "Error" ? (state.error || "The risk review could not be completed. Please try again.") : "Preparing issue analysis…";
     if (state.status === "Ready") {
       renderIssueAnalysis(state);
@@ -1613,6 +1652,7 @@ perspectiveInput.addEventListener("change", () => {
 analyzeIssuesButton.addEventListener("click", async () => {
   if (!activeDocumentId || !ready || !perspectiveInput.value) return;
   const perspective = perspectiveInput.value;
+  const documentId = activeDocumentId;
   analyzeIssuesButton.disabled = true;
   issueStatus.textContent = "Starting clause review…";
   issueFlags.replaceChildren();
@@ -1623,10 +1663,11 @@ analyzeIssuesButton.addEventListener("click", async () => {
       body: JSON.stringify({ perspective }),
     });
     const state = await response.json();
+    if (activeDocumentId !== documentId || perspective !== perspectiveInput.value) return;
     if (!response.ok) throw new Error(state.detail || "Could not start issue analysis");
     if (state.status === "Ready") {
       renderIssueAnalysis(state);
-      issueStatus.textContent = `${state.flags.length} issue(s) found for the ${perspective} perspective.`;
+      issueStatus.textContent = `${state.flags.length} ${state.flags.length === 1 ? "finding" : "findings"} · ${perspective} review`;
     } else {
       await pollIssueAnalysis();
     }
@@ -1637,15 +1678,16 @@ analyzeIssuesButton.addEventListener("click", async () => {
   }
 });
 
-async function openPdfPage(path, page, container) {
-  try {
-    const response = await apiFetch(pageOnlyUrl(path, page));
-    if (!response.ok) throw new Error("Could not open the source PDF");
-    const blobUrl = URL.createObjectURL(await response.blob());
-    window.open(`${blobUrl}#page=1`, "_blank", "noopener");
-  } catch (error) {
-    container.append(document.createTextNode(` ${error.message}`));
-  }
+const sourcePreview = document.querySelector("#sourcePreview");
+const previewFrame = document.querySelector("#sourcePreviewFrame");
+sourcePreview.addEventListener("close", () => previewFrame.removeAttribute("src"));
+
+function openPdfPage(path, page) {
+  const url = pageOnlyUrl(path, page);
+  document.querySelector("#sourcePreviewTitle").textContent = "Page " + page;
+  document.querySelector("#sourcePreviewOpen").href = url;
+  previewFrame.src = url;
+  sourcePreview.showModal();
 }
 
 function pageOnlyUrl(path, page) {
@@ -1653,6 +1695,19 @@ function pageOnlyUrl(path, page) {
   const cleanPath = path.split("#", 1)[0];
   if (/\/file$/.test(cleanPath)) return `${cleanPath.replace(/\/file$/, "")}/pages/${page}`;
   return cleanPath;
+}
+
+function formatSourcePages(refs) {
+  const pages = [...new Set(refs.map(ref => Number(ref.page_number)))]
+    .filter(page => Number.isInteger(page) && page > 0).sort((a, b) => a - b);
+  if (!pages.length) return "Source";
+  const ranges = [];
+  for (let i = 0; i < pages.length; i++) {
+    const first = pages[i];
+    while (pages[i + 1] === pages[i] + 1) i++;
+    ranges.push(first === pages[i] ? first : first + "–" + pages[i]);
+  }
+  return (pages.length === 1 ? "Page " : "Pages ") + ranges.join(", ");
 }
 
 function renderSummary(points) {
@@ -1685,37 +1740,50 @@ function renderSummary(points) {
   for (const [index, point] of points.entries()) {
     const item = document.createElement("p");
     item.className = "summary-paragraph";
-    item.textContent = point.text || "";
+    item.id = "summary-point-" + (index + 1);
+    const number = document.createElement("span");
+    number.className = "lx-summary-number";
+    number.textContent = String(index + 1).padStart(2, "0");
+    const body = document.createElement("span");
+    body.textContent = point.text || "";
+    item.append(number, body);
     const refs = document.createElement("div");
     refs.className = "summary-refs lx-summary-refs";
     const clauseRefs = Array.isArray(point.clause_refs) ? point.clause_refs : [];
-    for (const ref of clauseRefs) {
+    for (const [position, ref] of clauseRefs.entries()) {
       const link = document.createElement("a");
       link.className = "page-link lx-summary-ref";
       link.href = ref.page_url;
-      const label = ref.clause_number ? `Clause ${ref.clause_number}` : (ref.clause_type || "Clause");
+      const label = ref.clause_number ? "Clause " + ref.clause_number :
+        (ref.clause_type && ref.clause_type !== "other" ? ref.clause_type : "Passage") + " · " + (position + 1);
+      link.title = "Page " + ref.page_number;
       link.textContent = label;
       link.setAttribute("aria-label", `Open ${label}, page ${ref.page_number} for paragraph ${index + 1}`);
       link.addEventListener("click", event => {
         event.preventDefault();
-        openPdfPage(ref.page_url, ref.page_number, item);
+        openPdfPage(ref.page_url, ref.page_number);
       });
       refs.append(link);
     }
     if (clauseRefs.length) {
-      const pageNumbers = [...new Set(clauseRefs.map(ref => Number(ref.page_number)).filter(Number.isFinite))].sort((a, b) => a - b);
+      const row = document.createElement("div");
+      row.className = "lx-source-row";
+      const paragraph = document.createElement("a");
+      paragraph.href = "#" + item.id;
+      paragraph.textContent = "Paragraph " + (index + 1);
       const pageSummary = document.createElement("span");
       pageSummary.className = "lx-summary-pages";
-      pageSummary.textContent = pageNumbers.length
-        ? `Pages ${pageNumbers.join(", ")}`
-        : "Source pages";
+      pageSummary.textContent = formatSourcePages(clauseRefs);
       const clauseDetails = document.createElement("details");
       clauseDetails.className = "lx-summary-clause-details";
       const clauseToggle = document.createElement("summary");
-      clauseToggle.textContent = `Show clauses (${clauseRefs.length})`;
-      refs.prepend(pageSummary);
+      clauseToggle.textContent = "Show clauses (" + clauseRefs.length + ")";
+      clauseDetails.addEventListener("toggle", () => {
+        clauseToggle.textContent = (clauseDetails.open ? "Hide" : "Show") + " clauses (" + clauseRefs.length + ")";
+      });
       clauseDetails.append(clauseToggle, refs);
-      sourcesContent.append(clauseDetails);
+      row.append(paragraph, pageSummary, clauseDetails);
+      sourcesContent.append(row);
     }
     summaryPoints.append(item);
   }
@@ -1723,9 +1791,11 @@ function renderSummary(points) {
 }
 
 async function pollSummary() {
-  while (activeDocumentId) {
+  const documentId = activeDocumentId;
+  while (documentId && documentId === activeDocumentId) {
     const response = await apiFetch(`/documents/${activeDocumentId}/summary`);
     const state = await response.json();
+    if (activeDocumentId !== documentId) return;
     if (!response.ok) throw new Error(state.detail || "Could not read summary status");
     summaryStatus.textContent = state.status === "Processing" ? "Summarizing clauses…" :
       state.status === "Ready" ? (state.points.length ? "Summary ready" : "No clauses were extracted.") :
@@ -1741,6 +1811,7 @@ async function pollSummary() {
 
 summarizeButton.addEventListener("click", async () => {
   if (!activeDocumentId || !ready) return;
+  const documentId = activeDocumentId;
   summarizeButton.disabled = true;
   summaryStatus.textContent = "Starting clause summaries…";
   summaryPoints.replaceChildren();
@@ -1748,6 +1819,7 @@ summarizeButton.addEventListener("click", async () => {
   try {
     const response = await apiFetch(`/documents/${activeDocumentId}/summary`, { method: "POST" });
     const state = await response.json();
+    if (activeDocumentId !== documentId) return;
     if (!response.ok) throw new Error(state.detail || "Could not start summarization");
     if (state.status === "Ready") {
       summaryStatus.textContent = state.points.length ? "Summary ready" : "No clauses were extracted.";
@@ -1801,13 +1873,21 @@ function buildAnswerSources(answer, citations) {
   title.textContent = "Sources";
   const chips = document.createElement("div");
   chips.className = "lx-answer-citation-list";
+  currentCitationsList = chips;
   citations.forEach((citation, index) => {
     const chip = document.createElement("button");
     chip.className = "lx-citation-chip";
     chip.type = "button";
     chip.dataset.citationIndex = String(index);
     chip.textContent = `${index + 1} · Page ${citation.page_number}`;
-    chip.addEventListener("click", () => selectCitation(citation, index));
+    chip.addEventListener("click", () => {
+      currentCitationsList = chips;
+      if (currentCitations !== citations) {
+        currentCitations = citations;
+        renderLatestCitationChips(citations, false);
+      }
+      selectCitation(citation, index);
+    });
     chips.append(chip);
   });
   const copy = document.createElement("button");
@@ -1841,8 +1921,8 @@ function clearAssistantSource(releasePdf = false) {
   sourceCitationChips.replaceChildren();
   sourceSnippet.hidden = true;
   sourceSnippet.textContent = "";
+  sourcePageRequestId += 1;
   if (releasePdf) {
-    sourcePageRequestId += 1;
     if (sourceBlobUrl) URL.revokeObjectURL(sourceBlobUrl);
     sourceBlobUrl = null;
     sourceBlobDocumentId = null;
@@ -1887,6 +1967,7 @@ async function loadAssistantSourcePage(pageNumber, snippet = "") {
     showSourceMessage("Select a document to view its source.");
     return;
   }
+  const requestId = ++sourcePageRequestId;
   if (sourceBlobUrl && sourceBlobDocumentId === activeDocumentId && sourceBlobPageNumber === page) {
     sourceFrame.src = `${sourceBlobUrl}#page=1`;
     sourceFrameWrap.hidden = false;
@@ -1898,7 +1979,6 @@ async function loadAssistantSourcePage(pageNumber, snippet = "") {
     return;
   }
 
-  const requestId = ++sourcePageRequestId;
   showSourceMessage("Loading source page…");
   sourceSnippet.hidden = true;
   try {
@@ -1929,7 +2009,9 @@ async function selectCitation(citation, index, switchToSource = true) {
   currentCitationIndex = index;
   setCitationButtonsSelected(sourceCitationChips, index);
   const answerLists = conversation.querySelectorAll(".lx-answer-citation-list");
-  if (answerLists.length) setCitationButtonsSelected(answerLists[answerLists.length - 1], index);
+  for (const list of answerLists) {
+    setCitationButtonsSelected(list, list === currentCitationsList ? index : -1);
+  }
   previousCitationButton.disabled = index <= 0;
   nextCitationButton.disabled = index >= currentCitations.length - 1;
   openCitationTabButton.disabled = true;
@@ -1957,7 +2039,7 @@ function showSearchingMessage() {
   return { row, bubble };
 }
 
-function renderLatestCitationChips(citations) {
+function renderLatestCitationChips(citations, selectFirst = true) {
   sourceCitationChips.replaceChildren();
   citations.forEach((citation, index) => {
     const chip = document.createElement("button");
@@ -1976,7 +2058,7 @@ function renderLatestCitationChips(citations) {
     return;
   }
   sourceEmptyState.textContent = "Select a citation to view its page.";
-  selectCitation(citations[0], 0, false);
+  if (selectFirst) selectCitation(citations[0], 0, false);
 }
 
 async function updateStatus(taskId = null) {
@@ -2080,6 +2162,7 @@ questionForm.addEventListener("submit", async event => {
   if (!question || !activeDocumentId || !ready) return;
   addMessage(question, "user");
   questionInput.value = "";
+  const documentId = activeDocumentId;
   const pending = showSearchingMessage();
   updateAssistantAvailability();
   askButton.disabled = true;
@@ -2097,6 +2180,7 @@ questionForm.addEventListener("submit", async event => {
       throw new Error(`Could not get an answer (HTTP ${response.status}). Please try again.`);
     }
     if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Could not get an answer. Please try again.");
+    if (activeDocumentId !== documentId || !pending.row.isConnected) return;
     const answer = result.answer || "not found";
     clearAssistantSource();
     currentCitations = result.citations || [];
@@ -2108,6 +2192,7 @@ questionForm.addEventListener("submit", async event => {
     conversation.scrollTop = conversation.scrollHeight;
   } catch (error) {
     pending.bubble.classList.remove("lx-searching-bubble");
+    if (activeDocumentId !== documentId || !pending.row.isConnected) return;
     pending.bubble.textContent = error.message;
     clearAssistantSource();
   } finally {
@@ -2167,6 +2252,129 @@ logoutButton.addEventListener("click", async () => {
     await fetch("/auth/logout", { method: "POST" });
   } catch { /* navigate to login even if the logout request cannot connect */ }
   window.location.replace("/login");
+});
+
+const clauseForm = document.querySelector("#findClauseForm");
+const clauseControls = document.querySelector("#clauseControls");
+const clauseQuery = document.querySelector("#findClauseQuery");
+const clauseStatus = document.querySelector("#findClauseStatus");
+const clauseResults = document.querySelector("#findClauseResults");
+const clauseTopics = document.querySelector("#clauseTopics");
+const clauseChooseDocument = document.querySelector("#clauseChooseDocument");
+let clauseRequest = null;
+
+function syncClauseSearch() {
+  const enabled = Boolean(activeDocumentId && ready);
+  clauseRequest?.abort();
+  clauseRequest = null;
+  clauseControls.disabled = !enabled;
+  clauseChooseDocument.hidden = enabled;
+  clauseResults.replaceChildren();
+  clauseStatus.textContent = enabled ? "" : "Select a ready PDF to search its clauses.";
+  clauseQuery.value = "";
+  document.querySelector("#clauseBriefs").checked = false;
+  updateTopicButtons();
+}
+
+clauseChooseDocument.addEventListener("click", () => globalSearchButton.click());
+
+function updateTopicButtons() {
+  for (const button of clauseTopics.children) {
+    button.setAttribute("aria-pressed", String(button.textContent.toLowerCase() === clauseQuery.value.trim().toLowerCase()));
+  }
+}
+
+for (const topic of ["Payment", "Termination", "Renewal", "Liability", "Indemnity", "Confidentiality", "Governing law"]) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "lx-filter-pill";
+  button.textContent = topic;
+  button.addEventListener("click", () => {
+    clauseQuery.value = topic;
+    clauseForm.requestSubmit();
+  });
+  clauseTopics.append(button);
+}
+clauseQuery.addEventListener("input", updateTopicButtons);
+
+function clauseResult(clause, index) {
+  const card = document.createElement("article");
+  card.className = "lx-clause-match";
+  const header = document.createElement("div");
+  header.className = "lx-match-heading";
+  const title = document.createElement("h2");
+  const number = clause.text.match(/^\s*(?:clause\s+)?(\d+(?:\.\d+)*)[.)]?(?=\s|$)/i);
+  title.textContent = number ? "Clause " + number[1] : "Passage " + (index + 1);
+  const link = document.createElement("a");
+  link.href = pageOnlyUrl(clause.page_url, clause.page_number);
+  link.textContent = "View page " + clause.page_number;
+  link.append(makeIcon("M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"));
+  link.addEventListener("click", event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    openPdfPage(clause.page_url, clause.page_number);
+  });
+  header.append(title, link);
+  card.append(header);
+  if (clause.brief) {
+    const brief = document.createElement("p");
+    brief.className = "lx-match-brief";
+    brief.textContent = "AI brief · " + clause.brief;
+    card.append(brief);
+  }
+  const text = document.createElement("p");
+  text.className = "lx-clause-text";
+  text.textContent = clause.text;
+  card.append(text);
+  if (clause.text.length > 450) {
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "lx-summary-sources-toggle";
+    const showText = expanded => {
+      text.textContent = expanded ? clause.text : clause.text.slice(0, 400).trimEnd() + "…";
+      toggle.textContent = expanded ? "Show less" : "Show full clause";
+      toggle.setAttribute("aria-expanded", String(expanded));
+    };
+    showText(false);
+    toggle.addEventListener("click", () => showText(toggle.getAttribute("aria-expanded") !== "true"));
+    card.append(toggle);
+  }
+  return card;
+}
+
+clauseForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const query = clauseQuery.value.trim();
+  if (!ready || !activeDocumentId) return;
+  if (!query) {
+    clauseQuery.value = "";
+    clauseQuery.reportValidity();
+    return;
+  }
+  clauseRequest?.abort();
+  const request = new AbortController();
+  clauseRequest = request;
+  const includeBriefs = document.querySelector("#clauseBriefs").checked;
+  clauseResults.replaceChildren();
+  updateTopicButtons();
+  clauseStatus.textContent = includeBriefs ? "Finding clauses and preparing AI briefs…" : "Finding clauses…";
+  try {
+    const response = await apiFetch("/documents/" + activeDocumentId + "/clauses/find", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({query, include_briefs: includeBriefs}), signal: request.signal,
+    });
+    const data = await response.json();
+    if (request.signal.aborted) return;
+    if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Could not find clauses. Try again.");
+    const count = data.clauses.length;
+    const kind = data.related ? (count === 1 ? "related passage" : "related passages") : (count === 1 ? "match" : "matches");
+    clauseStatus.textContent = count
+      ? `${count} ${kind} for “${query}”`
+      : "No matches for “" + query + "”. Try another phrase or topic.";
+    clauseResults.replaceChildren(...data.clauses.map(clauseResult));
+  } catch (error) {
+    if (!request.signal.aborted) clauseStatus.textContent = error.message;
+  }
 });
 
 async function gmailRequest(url, options) {
@@ -2385,66 +2593,3 @@ emailDialog.addEventListener("close", () => {
 });
 
 initializePage();
-
-
-document.querySelector("#findClauseForm").addEventListener("submit", async event => {
-  event.preventDefault();
-  const status = document.querySelector("#findClauseStatus");
-  const results = document.querySelector("#findClauseResults");
-  const button = document.querySelector("#findClauseButton");
-  const query = document.querySelector("#findClauseQuery").value.trim();
-  results.replaceChildren();
-  if (!activeDocumentId || !ready) {
-    status.textContent = "Select a ready document first.";
-    return;
-  }
-  if (!query) return;
-  const documentId = activeDocumentId;
-  button.disabled = true;
-  status.textContent = "Finding clauses…";
-  try {
-    const response = await apiFetch("/documents/" + documentId + "/clauses/find", {
-      method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({query}),
-    });
-    if (!response.ok) throw new Error("Could not find clauses. Please try again.");
-    const data = await response.json();
-    if (activeDocumentId !== documentId) {
-      status.textContent = "Document changed. Search again.";
-      return;
-    }
-    status.textContent = data.clauses.length ? "Matching clauses" : "No matching clauses found.";
-    for (const clause of data.clauses) {
-      const card = document.createElement("article");
-      card.className = "summary-point";
-      const brief = document.createElement("p");
-      brief.textContent = clause.brief;
-      const original = document.createElement("p");
-      original.style.whiteSpace = "pre-wrap";
-      original.textContent = clause.text;
-      card.append(brief);
-      if (clause.text.length > 600) {
-        const preview = document.createElement("p");
-        preview.textContent = clause.text.slice(0, 250) + "…";
-        const details = document.createElement("details");
-        const label = document.createElement("summary");
-        label.textContent = "Show full clause";
-        details.append(label, original);
-        card.append(preview, details);
-      } else card.append(original);
-      const link = document.createElement("a");
-      link.href = clause.page_url;
-      link.textContent = "Page " + clause.page_number;
-      link.addEventListener("click", event => {
-        event.preventDefault();
-        openPdfPage(clause.page_url, clause.page_number, card);
-      });
-      card.append(link);
-      results.append(card);
-    }
-  } catch (error) {
-    status.textContent = error.message;
-  } finally {
-    button.disabled = false;
-  }
-});

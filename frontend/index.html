@@ -47,7 +47,7 @@
       </dialog>
       <section id="dashboardPage" class="page-view lx-page-view active">
         <header class="page-intro lx-page-intro lx-dashboard-intro">
-          <p class="eyebrow">WORKSPACE</p>
+
           <div class="lx-dashboard-title"><div><h1>Dashboard</h1><p id="dashboardGreeting" class="lx-dashboard-greeting">Welcome back</p></div><p id="dashboardHeroSummary" class="lx-dashboard-summary"></p></div>
         </header>
         <div class="lx-dashboard-layout">
@@ -60,19 +60,19 @@
               <button id="dashboardRetryLoad" class="button button-quiet" type="button">Refresh documents</button>
             </section>
             <section id="recentPanel" class="panel dashboard-panel lx-recent-panel hidden" aria-labelledby="recentTitle">
-              <div class="dashboard-panel-heading"><div><p class="eyebrow">YOUR LIBRARY</p><h2 id="recentTitle">Recent documents</h2></div><a class="dashboard-view-all" href="/my-documents">View all</a></div>
+              <div class="dashboard-panel-heading"><div><h2 id="recentTitle">Recent documents</h2></div><a class="dashboard-view-all" href="/my-documents">View all</a></div>
               <div class="lx-table-wrap"><table class="lx-table"><thead><tr><th scope="col">DOCUMENT</th><th scope="col">STATUS</th><th scope="col">UPLOADED</th><th scope="col">ACTION</th></tr></thead><tbody id="recentDocuments"></tbody></table></div>
             </section>
 
             <section id="dashboardGetStarted" class="panel dashboard-panel lx-get-started hidden" aria-labelledby="getStartedTitle">
-              <p class="eyebrow">GET STARTED</p><h2 id="getStartedTitle">Your workspace is ready</h2>
+              <h2 id="getStartedTitle">Your workspace is ready</h2>
               <p class="lx-empty-copy">Upload a PDF to begin reviewing its clauses and asking questions.</p>
               <a class="button button-primary" href="#uploadPanel">Upload a PDF</a>
             </section>
             <div id="dashboardWorkRow" class="lx-dashboard-review hidden">
               <section id="continuePanel" class="panel dashboard-panel lx-continue-card hidden" aria-labelledby="continueTitle"></section>
               <section id="attentionPanel" class="panel dashboard-panel lx-attention-panel hidden" aria-labelledby="attentionTitle">
-                <div class="dashboard-panel-heading"><div><p class="eyebrow">PROCESSING STATUS</p><h2 id="attentionTitle">Document status</h2></div></div>
+                <div class="dashboard-panel-heading"><div><h2 id="attentionTitle">Document status</h2></div></div>
                 <div id="attentionList" class="dashboard-attention-list"></div>
               </section>
             </div>
@@ -84,12 +84,11 @@
 
       <section id="documentsPage" class="page-view lx-page-view">
         <header class="page-intro lx-page-intro lx-documents-intro">
-          <div><p class="eyebrow">LIBRARY</p><h1>My Documents</h1><p>Manage uploaded PDFs and choose one to review.</p></div>
+          <div class="lx-library-title"><h1>My documents</h1><span id="documentCountLabel" class="count-label">0 files</span></div>
           <div class="lx-document-header-actions"><a class="button button-primary" href="#uploadPanel">Upload PDF</a><button id="refreshDocumentsButton" class="button button-quiet" type="button" aria-label="Refresh document list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.9-4M4 4v4h4M4 13a8 8 0 0 0 14.9 4M20 20v-4h-4"/></svg>Refresh</button></div>
         </header>
         <div class="lx-documents-layout">
           <article class="panel document-list-panel lx-document-list-panel">
-            <div class="panel-heading"><div><h2>Document library</h2><p class="panel-subtitle">Files in your workspace</p></div><span id="documentCountLabel" class="count-label">0 files</span></div>
             <div class="document-toolbar"><label class="search-box"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg><input id="documentSearch" type="search" placeholder="Search document names…" aria-label="Search documents"></label></div>
             <div id="documentsList" class="documents-list" role="list" aria-label="Documents">
               <div class="lx-loading-list" aria-label="Loading documents"><span class="lx-skeleton-line"></span><span class="lx-skeleton-line"></span><span class="lx-skeleton-line"></span></div>
@@ -97,7 +96,7 @@
           </article>
           <aside class="lx-documents-side"><div id="documentsUploadSlot">
             <article id="uploadPanel" class="panel upload-panel lx-upload-panel" aria-labelledby="uploadPanelTitle">
-              <div><p class="eyebrow">ADD A CONTRACT</p><h2 id="uploadPanelTitle">Upload a PDF</h2><p class="panel-subtitle">PDF text and image content are extracted during processing.</p></div>
+              <div><h2 id="uploadPanelTitle">Upload a PDF</h2></div>
               <form id="uploadForm" class="upload-box">
                 <label id="pdfDropArea" class="file-pick lx-drop-area" for="pdfFile"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg><strong id="uploadFileName">Drop a PDF here</strong><span id="uploadFileHint">or choose a file from your device</span></label>
                 <button id="chooseFileButton" class="button button-quiet full-width" type="button">Choose a PDF</button>
@@ -109,36 +108,42 @@
                 <progress id="uploadProgress" max="100"></progress>
               </div>
               <p id="uploadMessage" class="message lx-upload-message" role="status" aria-live="polite"></p>
-              <div class="upload-footnote"><span>PDF</span><p>Processing status appears in your document list.</p></div>
             </article>
           </div></aside>
         </div>
       </section>
 
       <section id="findClausePage" class="page-view lx-page-view">
-        <div class="page-intro lx-page-intro"><p class="eyebrow">CLAUSE LOOKUP</p><h1>Find a clause</h1><p>Find original contract clauses with a short brief and source page links.</p></div>
-        <article class="panel feature-panel">
-          <h2>Find a clause</h2>
-          <p>Search the selected document by clause type or topic.</p>
-          <form id="findClauseForm">
-            <label for="findClauseQuery">Clause type or topic</label>
-            <input id="findClauseQuery" class="text-input" placeholder="e.g. termination or confidentiality" maxlength="500" required>
-            <button id="findClauseButton" class="button button-primary" type="submit">Find clause</button>
+        <div class="page-intro lx-page-intro"><h1>Find a clause</h1></div>
+        <article class="panel feature-panel lx-clause-search">
+          <form id="findClauseForm" role="search">
+            <fieldset id="clauseControls" disabled>
+              <legend class="lx-visually-hidden">Search this document</legend>
+              <div class="lx-clause-query">
+                <label class="search-box">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg>
+                  <input id="findClauseQuery" type="search" aria-label="Clause number, phrase or topic" placeholder="Clause number, phrase or topic…" maxlength="500" required>
+                </label>
+                <button id="findClauseButton" class="button button-primary" type="submit">Find clauses</button>
+              </div>
+              <div id="clauseTopics" class="lx-topic-list" role="group" aria-label="Search common topics"></div>
+              <label class="lx-brief-option"><input id="clauseBriefs" type="checkbox"> Include AI briefs (sends matching text to Groq)</label>
+            </fieldset>
           </form>
-          <p id="findClauseStatus" role="status" aria-live="polite"></p>
+          <button id="clauseChooseDocument" class="button button-quiet" type="button">Choose a ready document</button>
+          <p id="findClauseStatus" class="summary-status" role="status"></p>
           <div id="findClauseResults"></div>
         </article>
       </section>
 
       <section id="analysisPage" class="page-view lx-page-view">
-          <div class="page-intro lx-page-intro"><p class="eyebrow">DOCUMENT ANALYSIS</p><h1>Document summary</h1><p>A concise overview with links back to the source clauses.</p></div>
+          <div class="page-intro lx-page-intro"><h1>Document summary</h1></div>
         <article id="summary" class="panel feature-panel lx-summary-panel">
-          <div class="lx-workflow-heading">
-            <div><h2>Overview</h2><p class="feature-description">Source references follow the summary.</p></div>
+          <div class="lx-summary-toolbar">
             <button id="summarizeButton" class="button button-primary" type="button" disabled>Summarize document <span aria-hidden="true">→</span></button>
-          </div>
-          <p id="summaryStatus" class="summary-status" role="status" aria-live="polite">Select a ready document first.</p>
             <button id="emailSummaryButton" class="button button-quiet" type="button" disabled>Email report</button>
+            <p id="summaryStatus" class="summary-status" role="status" aria-live="polite">Select a ready document first.</p>
+          </div>
           <div id="summaryPoints" class="summary-points" aria-live="polite"></div>
         </article>
           <dialog id="emailReportDialog" class="search-dialog lx-email-dialog" aria-labelledby="emailReportTitle">
@@ -163,14 +168,14 @@
       </section>
 
       <section id="assistantPage" class="page-view lx-page-view">
-        <div class="page-intro lx-page-intro"><p class="eyebrow">ASK YOUR CONTRACT</p><h1>Legal assistant</h1><p>Every answer cites the exact page, so you can check each claim in the source.</p></div>
+        <div class="page-intro lx-page-intro"><h1>Legal assistant</h1></div>
         <div id="assistantViewTabs" class="lx-assistant-tabs" role="tablist" aria-label="Legal assistant view">
           <button id="chatViewTab" class="lx-assistant-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="chatPanel">Chat</button>
           <button id="sourceViewTab" class="lx-assistant-tab" type="button" role="tab" aria-selected="false" aria-controls="sourcePanel" tabindex="-1">Source</button>
         </div>
         <div id="assistantLayout" class="lx-assistant-layout" data-active-panel="chat">
           <article id="chatPanel" class="panel assistant-panel lx-chat-card" role="tabpanel" aria-labelledby="chatViewTab" tabindex="0">
-            <div class="lx-chat-heading"><span class="lx-chat-heading-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg></span><div><h2>Ask about this document</h2><p>Answers are grounded in your selected PDF.</p></div></div>
+            <div class="lx-chat-heading"><span class="lx-chat-heading-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg></span><div><h2>Ask about this document</h2></div></div>
             <div id="conversation" class="conversation lx-conversation"><div class="welcome-card lx-welcome-card"><span class="welcome-mark lx-welcome-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg></span><h3>Start with a question</h3><p>Ask about a payment term, termination right, or another point in the selected PDF.</p></div></div>
             <div class="lx-prompt-row" aria-label="Suggested questions">
               <button class="lx-prompt-chip" type="button">Termination rights</button>
@@ -182,7 +187,7 @@
             <p class="footnote lx-composer-help">Enter to send · Shift+Enter for a new line</p>
           </article>
           <aside id="sourcePanel" class="panel lx-source-card" role="tabpanel" aria-labelledby="sourceViewTab" tabindex="0" aria-label="Citation source viewer">
-            <div class="lx-source-header"><div><p class="eyebrow">DOCUMENT SOURCE</p><h2>Source</h2></div><div class="lx-source-tools"><button id="previousCitation" class="lx-icon-button" type="button" aria-label="Previous citation" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><button id="nextCitation" class="lx-icon-button" type="button" aria-label="Next citation" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button><button id="openCitationTab" class="lx-icon-button" type="button" aria-label="Open source in new tab" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6m-11 5L20 4M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/></svg></button></div></div>
+            <div class="lx-source-header"><div><h2>Source</h2></div><div class="lx-source-tools"><button id="previousCitation" class="lx-icon-button" type="button" aria-label="Previous citation" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><button id="nextCitation" class="lx-icon-button" type="button" aria-label="Next citation" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button><button id="openCitationTab" class="lx-icon-button" type="button" aria-label="Open source in new tab" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6m-11 5L20 4M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/></svg></button></div></div>
             <div id="sourceCitationChips" class="lx-source-citations" aria-label="Answer citations"></div>
             <div id="sourceEmptyState" class="lx-source-empty">Ask a question to see its source here.</div>
             <div id="sourceFrameWrap" class="lx-source-frame-wrap" hidden><iframe id="sourceFrame" title="Cited PDF page" hidden></iframe></div>
@@ -192,9 +197,8 @@
       </section>
 
       <section id="riskPage" class="page-view lx-page-view">
-        <div class="page-intro lx-page-intro"><p class="eyebrow">PERSPECTIVE MATTERS</p><h1>Risk assessment</h1><p>Review saved findings from the Client or Vendor position.</p></div>
+        <div class="page-intro lx-page-intro"><h1>Risk assessment</h1><p>Check flagged terms against the PDF. Some risks may be missed.</p></div>
         <article id="risk" class="panel feature-panel lx-review-panel">
-            <div class="lx-workflow-heading"><div><p class="eyebrow">ISSUE FLAGGING</p><h2>Contract findings</h2><p class="feature-description">Findings are review thresholds, not legal conclusions. Checklist language may go undetected in extracted text.</p></div></div>
           <div class="lx-review-controls">
             <div class="lx-perspective-field">
               <span class="lx-field-label">Review as</span>
@@ -209,21 +213,27 @@
           <p id="issueStatus" class="summary-status" role="status" aria-live="polite">Select a ready document and role to continue.</p>
             <progress id="issueProgress" max="100" value="0" aria-label="Risk review progress" hidden></progress>
             <p id="issueMetrics" class="feature-description" hidden></p>
-          <div class="lx-results-heading"><h3>Findings</h3><span>Ranked by severity</span></div>
           <div id="issueFlags" class="issue-flags" aria-live="polite"></div>
             <details class="extracted-values lx-extracted-values"><summary>View extracted clause values</summary><div id="extractedValues" class="lx-extracted-list">No values extracted yet.</div></details>
         </article>
       </section>
 
       <section id="comparisonPage" class="page-view lx-page-view">
-        <div class="page-intro lx-page-intro"><p class="eyebrow">VERSION REVIEW</p><h1>Compare versions</h1><p>Clauses are matched by type. Each pair gets a short summary of what changed and who it favors.</p></div>
+        <div class="page-intro lx-page-intro"><h1>Compare versions</h1><p>Review wording changes and see which party they may favor.</p></div>
         <article class="panel comparison-panel lx-comparison-panel">
-          <div class="lx-comparison-heading"><div><p class="eyebrow">DOCUMENT PAIR</p><h2>Choose two versions</h2><p>Both documents must be Ready before a comparison can start.</p></div></div>
           <div class="comparison-controls lx-comparison-controls"><label class="comparison-select-label lx-comparison-select">Document A<select id="compareDocumentA" class="text-input"><option value="">Choose a ready document</option></select></label><button id="swapComparisonButton" class="lx-swap-button" type="button" aria-label="Swap documents A and B" title="Swap documents A and B"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h14m-4-4 4 4-4 4M20 16H6m4-4-4 4 4 4"/></svg></button><label class="comparison-select-label lx-comparison-select">Document B<select id="compareDocumentB" class="text-input"><option value="">Choose a ready document</option></select></label><button id="compareButton" class="button button-primary lx-compare-button" type="button" disabled>Compare versions <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button></div>
           <p id="comparisonStatus" class="summary-status" role="status" aria-live="polite">Upload two documents, then select them here.</p>
           <div id="comparisonResults" class="comparison-results lx-comparison-results" aria-live="polite"></div>
         </article>
       </section>
+      <dialog id="sourcePreview" class="search-dialog lx-source-preview" aria-labelledby="sourcePreviewTitle">
+        <div class="search-dialog-head">
+          <h2 id="sourcePreviewTitle">Source page</h2>
+          <a id="sourcePreviewOpen" href="#" target="_blank" rel="noopener">Open in new tab</a>
+          <form method="dialog"><button class="icon-button" aria-label="Close preview">×</button></form>
+        </div>
+        <iframe id="sourcePreviewFrame" title="Original PDF page"></iframe>
+      </dialog>
       <footer class="page-footer">JurisAI · Contract review workspace</footer>
     </main>
   </div>

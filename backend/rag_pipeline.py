@@ -1992,26 +1992,41 @@ def run_document_comparison(comparison_id: uuid.UUID, user_id: str) -> None:
         raise
 
 
-def find_document_clauses(document_id: uuid.UUID, user_id: str, query: str) -> dict:
-    """Find source clauses by label, falling back to the document search index."""
+CLAUSE_TOPICS = {
+    "payment": r"\b(?:payments?|payable|invoices?|fees?|price|reimburse\w*|remuneration)\b",
+    "termination": r"\b(?:terminat\w*|expiry|expir\w*|cancel\w*|early exit)\b",
+    "renewal": r"\b(?:renew\w*|extension of (?:the )?term|extended automatically)\b",
+    "liability": r"\b(?:liabilit\w*|liable|damages|liability cap)\b",
+    "indemnity": r"\b(?:indemn\w*|hold harmless|hold \w+ harmless)\b",
+    "confidentiality": r"\b(?:confidential\w*|non[- ]?disclosure|trade secrets?)\b",
+    "governing law": r"\b(?:governing law|governed by|applicable law|choice of law|laws of)\b",
+}
+
+
+def find_document_clauses(document_id: uuid.UUID, user_id: str, query: str, include_briefs: bool = True) -> dict:
+    """Search original text first, using embeddings for related free-text matches."""
     with SessionLocal() as db:
-        document = db.scalar(select(Document).where(
+        status = db.scalar(select(Document.status).where(
             Document.id == document_id, Document.user_id == user_id
         ))
-        if document is None:
+        if status is None:
             raise DocumentNotFound
-        if document.status != "Ready":
+        if status != "Ready":
             raise DocumentNotReady
         scope = select(Clause).where(
             Clause.document_id == document_id, Clause.user_id == user_id
         )
-        label = classify_clause(query)
-        clauses = []
-        if label != "other":
-            clauses = db.scalars(scope.where(Clause.clause_type == label).order_by(
-                Clause.page_number, Clause.clause_order
-            )).all()
-        if not clauses:
+        topic = CLAUSE_TOPICS.get(query.casefold())
+        number = re.fullmatch(r"(?:clause\s+)?(\d+(?:\.\d+)*)[.)]?", query, re.I)
+        if number:
+            pattern = r"^\s*(?:clause\s+)?" + re.escape(number[1]) + r"[.)]?(?:\s|$)"
+        else:
+            pattern = topic or r"\s+".join(map(re.escape, query.split()))
+        match = re.compile(pattern, re.I)
+        ordered = scope.order_by(Clause.page_number, Clause.clause_order, Clause.id)
+        clauses = [row for row in db.scalars(ordered) if match.search(row.full_text)]
+        related = not clauses and not topic and not number
+        if related:
             if embedder is None:
                 raise RuntimeError("Embedding model has not been initialized")
             vector = embedder.encode([query], normalize_embeddings=True)[0].tolist()
@@ -2027,16 +2042,20 @@ def find_document_clauses(document_id: uuid.UUID, user_id: str, query: str) -> d
                 rows = db.scalars(scope.where(Clause.id.in_(ids))).all()
                 by_id = {row.id: row for row in rows}
                 clauses = [by_id[cid] for cid in ids if cid in by_id]
-        results = []
-        for clause in clauses:
-            brief = _map_clause_summary(
-                clause.id, clause.page_number, clause.clause_type, clause.full_text
-            )
-            results.append({
-                "clause_id": str(clause.id), "clause_type": clause.clause_type,
-                "text": clause.full_text,
-                "brief": "" if brief.upper() == "SKIP" else brief,
-                "page_number": clause.page_number,
-                "page_url": f"/documents/{document_id}/pages/{clause.page_number}",
-            })
-        return {"clauses": results}
+    # Release the database connection before any optional AI calls.
+    briefs = {}
+    if include_briefs:
+        rows = [(c.id, c.page_number, c.clause_type, c.full_text) for c in clauses]
+        for batch in _map_summary_batches(rows):
+            briefs.update(_map_summary_batch(batch))
+    results = []
+    for clause in clauses:
+        brief = briefs.get(clause.id, "")
+        results.append({
+            "clause_id": str(clause.id), "clause_type": clause.clause_type,
+            "text": clause.full_text,
+            "brief": "" if brief.upper() == "SKIP" else brief,
+            "page_number": clause.page_number,
+            "page_url": f"/documents/{document_id}/pages/{clause.page_number}",
+        })
+    return {"clauses": results, "related": related}

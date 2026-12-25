@@ -4,7 +4,7 @@ import importlib.util
 import os
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 
 CELERY_AVAILABLE = importlib.util.find_spec("celery") is not None
@@ -115,12 +115,18 @@ class IngestionPipelineMockTests(unittest.TestCase):
 
         class FakeReader:
             is_encrypted = False
-            pages = [type("Page", (), {"extract_text": lambda self: "1. Payment terms apply."})()]
+            pages = [object(), object()]
 
             def __init__(self, source): pass
 
+        scanned, digital = MagicMock(), MagicMock()
+        scanned.get_textpage.return_value.get_text_bounded.return_value = "1. Payment terms apply."
+        digital.get_textpage.return_value.get_text_bounded.return_value = (
+            "2. The customer must pay all invoices within thirty days of receipt."
+        )
+
         class FakePdfium:
-            def __enter__(self): return [object()]
+            def __enter__(self): return [scanned, digital]
             def __exit__(self, *args): return False
 
         class FakeEmbedder:
@@ -136,7 +142,10 @@ class IngestionPipelineMockTests(unittest.TestCase):
              patch.object(pipeline, "embedder", FakeEmbedder()), \
              patch.object(pipeline.chunks_collection, "add") as chroma_add:
             pipeline.ingest_document(document_id, progress_callback=lambda stage, percent: progress.append(stage))
-        ocr.assert_called_once()
+        ocr.assert_called_once_with(scanned)
         chroma_add.assert_called_once()
+        indexed = " ".join(chroma_add.call_args.kwargs["documents"])
+        self.assertIn("OCR payment text", indexed)
+        self.assertIn("thirty days", indexed)
         self.assertEqual(document.status, "Ready")
         self.assertIn("Generating embeddings", progress)
