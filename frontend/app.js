@@ -107,6 +107,7 @@ let activeDocumentId = null;
 let activeComparisonId = null;
 let activeComparisonFilter = "all";
 let currentComparisonState = null;
+const comparisonUploadsBusy = new Set();
 let ready = false;
 let knownDocuments = [];
 let dashboardRefreshTimer = null;
@@ -129,8 +130,9 @@ let reviewActionError = "";
 function renderReviewContext() {
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
   const comparison = path === "/document-comparison";
-  const reviewing = comparison || ["/document-analysis", "/find-clause", "/legal-assistant", "/risk-assessment"].includes(path);
-  document.body.classList.toggle("review-route", reviewing);
+  const reviewing = ["/document-analysis", "/find-clause", "/legal-assistant", "/risk-assessment"].includes(path);
+  document.body.classList.toggle("review-route", reviewing || comparison);
+  document.body.classList.toggle("comparison-route", comparison);
   const context = document.querySelector("#reviewContext");
   context.hidden = !reviewing;
   if (!reviewing) return;
@@ -301,6 +303,8 @@ function updateCompareButton() {
   const a = byId.get(compareDocumentA.value);
   const b = byId.get(compareDocumentB.value);
   compareButton.disabled = !a || !b || a.document_id === b.document_id || a.status !== "Ready" || b.status !== "Ready";
+  compareButton.disabled ||= comparisonUploadsBusy.size > 0;
+  swapComparisonButton.disabled = comparisonUploadsBusy.size > 0;
   renderReviewContext();
 }
 
@@ -2534,6 +2538,132 @@ clauseForm.addEventListener("submit", async event => {
     if (!request.signal.aborted) clauseStatus.textContent = error.message;
   }
 });
+
+// Each side keeps its own file, processing state and selected result.
+for (const [side, select] of [["A", compareDocumentA], ["B", compareDocumentB]]) {
+  const form = document.createElement("form");
+  form.className = "lx-version-upload";
+  form.setAttribute("aria-label", "Upload Document " + side);
+  const heading = document.createElement("h3");
+  heading.textContent = "Upload Document " + side;
+  const drop = document.createElement("label");
+  drop.className = "file-pick";
+  const title = document.createElement("strong");
+  title.textContent = "Drop a PDF here";
+  const hint = document.createElement("span");
+  hint.textContent = "or choose a file below";
+  drop.append(makeIcon("M12 16V4m-4 4 4-4 4 4M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"), title, hint);
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".pdf,application/pdf";
+  input.id = "comparisonFile" + side;
+  input.setAttribute("aria-label", "Choose PDF for Document " + side);
+  drop.htmlFor = input.id;
+  const button = document.createElement("button");
+  button.type = "submit";
+  button.className = "button button-quiet";
+  button.textContent = "Upload Document " + side;
+  button.disabled = true;
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  form.append(heading, drop, input, button, status);
+  document.querySelector("#comparisonUploads").append(form);
+  let pendingId = null;
+  let busy = false;
+  function chooseFile() {
+    pendingId = null;
+    const file = input.files[0];
+    const valid = file && /\.pdf$/i.test(file.name);
+    title.textContent = file?.name || "Drop a PDF here";
+    button.disabled = !valid;
+    button.textContent = "Upload Document " + side;
+    status.textContent = file && !valid ? "Choose a PDF file." : "";
+    status.classList.toggle("error", Boolean(file && !valid));
+  }
+  input.addEventListener("change", chooseFile);
+  drop.addEventListener("dragover", event => {
+    event.preventDefault();
+    if (!busy) drop.classList.add("is-dragging");
+  });
+  drop.addEventListener("dragleave", () => drop.classList.remove("is-dragging"));
+  drop.addEventListener("drop", event => {
+    event.preventDefault();
+    drop.classList.remove("is-dragging");
+    if (busy) return;
+    if (event.dataTransfer.files.length !== 1) {
+      status.textContent = "Choose one PDF for Document " + side + ".";
+      return;
+    }
+    input.files = event.dataTransfer.files;
+    chooseFile();
+  });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (busy || !input.files[0] || !/\.pdf$/i.test(input.files[0].name)) return;
+    busy = true;
+    comparisonUploadsBusy.add(side);
+    input.disabled = button.disabled = select.disabled = true;
+    updateCompareButton();
+    status.classList.remove("error");
+    button.textContent = "Processing…";
+    try {
+      if (!pendingId) {
+        status.textContent = "Uploading " + input.files[0].name + "…";
+        const data = new FormData();
+        data.append("file", input.files[0]);
+        const response = await apiFetch("/documents", { method: "POST", body: data });
+        const result = await response.json();
+        if (response.status === 409 && result.existing_document) {
+          pendingId = result.existing_document.document_id;
+          status.textContent = "Using the existing copy of this PDF.";
+        } else {
+          if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Upload failed. Try again.");
+          pendingId = result.document_id;
+        }
+      }
+      while (pendingId) {
+        const response = await apiFetch("/documents/" + pendingId);
+        if (!response.ok) throw new Error("Could not check processing. Try checking again.");
+        const doc = await response.json();
+        if (doc.status === "Error") {
+          pendingId = null;
+          throw new Error("Processing failed. Retry this PDF from My Documents or choose another file.");
+        }
+        if (doc.status === "Ready") {
+          // Refresh both menus without allowing concurrent uploads to overwrite the other side.
+          while (documentsRefreshInFlight) await new Promise(resolve => setTimeout(resolve, 100));
+          await refreshDocuments();
+          if (!knownDocuments.some(item => item.document_id === doc.document_id)) knownDocuments.push(doc);
+          for (const menu of [compareDocumentA, compareDocumentB]) {
+            let option = [...menu.options].find(item => item.value === doc.document_id);
+            if (!option) { option = new Option("", doc.document_id); menu.add(option); }
+            option.textContent = doc.filename + " (Ready)";
+            option.disabled = false;
+          }
+          select.value = doc.document_id;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+          status.textContent = doc.filename + " is ready and selected as Document " + side + ".";
+          pendingId = null;
+          input.value = "";
+          title.textContent = "Drop another PDF here";
+          break;
+        }
+        status.textContent = "Processing " + (doc.filename || input.files[0].name) + "…";
+        await new Promise(resolve => setTimeout(resolve, 1500));
+      }
+    } catch (error) {
+      status.textContent = error.message;
+      status.classList.add("error");
+    } finally {
+      busy = false;
+      comparisonUploadsBusy.delete(side);
+      input.disabled = select.disabled = false;
+      button.disabled = !input.files.length;
+      button.textContent = pendingId ? "Check processing again" : "Upload Document " + side;
+      updateCompareButton();
+    }
+  });
+}
 
 async function gmailRequest(url, options) {
   const response = await apiFetch(url, options);
