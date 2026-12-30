@@ -184,7 +184,7 @@ class Document(Base):
     user_id: Mapped[str] = mapped_column(String, index=True)
     filename: Mapped[str] = mapped_column(String)
     content_type: Mapped[str] = mapped_column(String)
-    pdf_bytes: Mapped[bytes] = mapped_column(LargeBinary)
+    pdf_bytes: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
     status: Mapped[str] = mapped_column(String, default="Processing", index=True)
     sha256_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     processing_error: Mapped[str | None] = mapped_column(Text, nullable=True)
