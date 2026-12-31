@@ -11,7 +11,8 @@ from redis.asyncio import Redis
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env", override=False)
 
-REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0").strip()
+# Compose exposes Redis on IPv4; localhost can try an unreachable IPv6 address first.
+REDIS_URL = os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0").strip()
 REDIS_CONNECT_TIMEOUT_SECONDS = float(os.getenv("REDIS_CONNECT_TIMEOUT_SECONDS", "1.5"))
 REDIS_SOCKET_TIMEOUT_SECONDS = float(os.getenv("REDIS_SOCKET_TIMEOUT_SECONDS", "1.5"))
 
