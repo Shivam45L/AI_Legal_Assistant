@@ -551,6 +551,8 @@ def ingest_document(document_id: uuid.UUID, progress_callback=None) -> None:
                         )
                         last_progress = progress
 
+            if not records:
+                raise ValueError("No readable text was found. Upload a clearer PDF or check the OCR setup.")
             if progress_callback:
                 progress_callback("Saving clauses and preparing chunks", 65)
             extracted_at = time.perf_counter()

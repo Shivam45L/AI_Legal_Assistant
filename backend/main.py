@@ -209,11 +209,9 @@ async def upload_pdf(
         raise HTTPException(415, "Upload a PDF file")
     content = await file.read()
     try:
-        from io import BytesIO
-        from PyPDF2 import PdfReader
-        PdfReader(BytesIO(content))
-    except Exception as exc:
-        raise HTTPException(400, "Invalid PDF") from exc
+        await run_in_threadpool(rag_pipeline.read_validated_pdf, content)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
     fingerprint = await run_in_threadpool(rag_pipeline.fingerprint_pdf, content)
     if not allow_duplicate:
@@ -318,8 +316,13 @@ def list_documents(user_id: Annotated[str, Depends(current_user_id)]):
 
 
 class Question(BaseModel):
-    question: str
+    question: str = Field(min_length=1)
     document_id: uuid.UUID
+
+    @field_validator("question", mode="before")
+    @classmethod
+    def trim_question(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
 
 @app.api_route("/documents/{document_id}/chat", methods=["GET", "DELETE"])

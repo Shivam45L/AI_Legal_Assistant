@@ -2302,8 +2302,8 @@ uploadForm.addEventListener("submit", async event => {
     addMessage(`I’m processing “${file.name}”. You can ask questions when it is ready.`, "assistant");
     await updateStatus(result.task_id);
     await refreshDocuments();
-  } catch {
-    setDocumentActionError("Could not upload this PDF. Check the file and try again.");
+  } catch (error) {
+    setDocumentActionError(error.message || "Could not upload this PDF. Check the file and try again.");
   } finally {
     button.disabled = false;
     button.textContent = "Upload PDF";

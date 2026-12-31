@@ -149,7 +149,8 @@ def mark_document_error(document_id: str, user_id: str, message: str) -> None:
             rag_pipeline.Document.id == document_uuid,
             rag_pipeline.Document.user_id == user_id,
         ))
-        if document:
+        if document and not (document.status == "Error" and document.processing_error):
+            # Ingestion may already have saved a more useful extraction/OCR error.
             document.status = "Error"
             document.processing_error = message[:2000]
             db.commit()
