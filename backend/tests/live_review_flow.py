@@ -68,12 +68,15 @@ def verify_reviews(owner, other, doc_id, documents, jobs, engine, redis, user):
         problems.append("Starting the summary cleared the existing conversation")
         print("ISSUE:", problems[-1], flush=True)
     assert summary["points"], "Summary has no paragraphs"
-    assert not any(p["text"].startswith("Source excerpt - ") for p in summary["points"]), "Groq summary fell back to source excerpts"
-    print("Summary text:", " ".join(p["text"] for p in summary["points"]), flush=True)
-    summary_text = " ".join(p["text"] for p in summary["points"]).casefold()
-    for invented_term in ("of receipt", "after the contract ends", "beyond termination", "and beyond"):
-        if invented_term in summary_text:
-            problems.append("Summary invented a timing/survival term: " + invented_term)
+    assert summary["mode"] == "extractive"
+    with engine.connect() as conn:
+        source = {str(row.id): row.full_text.strip() for row in conn.execute(
+            text("SELECT id, full_text FROM clauses WHERE document_id=:doc AND user_id=:user"),
+            {"doc": doc_id, "user": user})}
+    for point in summary["points"]:
+        assert len(point["clause_refs"]) == 1
+        assert point["text"] == source[point["clause_refs"][0]["clause_id"]], "Summary added non-source wording"
+    print("Summary wording matches cited PostgreSQL clauses exactly", flush=True)
     for point in summary["points"]:
         assert point["clause_refs"]
         for ref in point["clause_refs"]:

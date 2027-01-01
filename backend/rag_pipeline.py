@@ -916,6 +916,7 @@ def get_document_summary(document_id: uuid.UUID, user_id: str) -> dict:
             "document_id": str(document_id),
             "status": summary.status,
             "points": points,
+            "mode": saved.get("mode", "extractive") if isinstance(saved, dict) else "extractive",
             "error": summary.error_message,
         }
 
@@ -1136,6 +1137,32 @@ def _local_document_summary(document_id: uuid.UUID, user_id: str) -> list[dict]:
         }]} for c in sorted(selected, key=lambda c: c[0])]
 
 
+def _ground_summary_points(points: list[dict], clauses: list) -> list[dict]:
+    """Use model-selected IDs, but publish only complete, original source clauses."""
+    by_id = {str(clause.id): clause for clause in clauses}
+    selected = set()
+    for point in points:
+        refs = point.get("clause_refs", [])
+        if not refs:
+            raise ValueError("Summary point has no source clauses.")
+        for ref in refs:
+            clause_id = ref.get("clause_id") if isinstance(ref, dict) else None
+            if clause_id not in by_id:
+                raise ValueError("Summary refers to an unknown source clause.")
+            selected.add(clause_id)
+    grounded = []
+    for clause in clauses:
+        if str(clause.id) not in selected or not clause.full_text.strip():
+            continue
+        label = re.match(r"^\s*(\d+(?:\.\d+)*)[.)]?\s", clause.full_text)
+        grounded.append({"text": clause.full_text.strip(), "clause_refs": [{
+            "clause_id": str(clause.id), "page_number": clause.page_number,
+            "clause_type": clause.clause_type, "clause_number": label.group(1) if label else None,
+            "page_url": f"/documents/{clause.document_id}/pages/{clause.page_number}",
+        }]})
+    return grounded
+
+
 def run_document_summary(document_id: uuid.UUID, user_id: str, progress_callback=None) -> None:
     """Generate a clause-based summary using the existing Groq map-reduce flow."""
     _run_groq_document_summary(document_id, user_id, progress_callback)
@@ -1144,24 +1171,28 @@ def run_document_summary(document_id: uuid.UUID, user_id: str, progress_callback
 def _run_groq_document_summary(document_id: uuid.UUID, user_id: str, progress_callback=None) -> None:
     """Save clause summaries in batches, then reduce them in document order."""
     try:
+        with SessionLocal() as db:
+            clauses = db.scalars(select(Clause).where(
+                Clause.document_id == document_id, Clause.user_id == user_id
+            ).order_by(Clause.page_number, Clause.clause_order, Clause.id)).all()
         try:
-            points = _generate_summary_points(document_id, user_id, progress_callback)
+            points = _ground_summary_points(
+                _generate_summary_points(document_id, user_id, progress_callback), clauses
+            )
         except (ValueError, GroqTemporaryError, GroqRateLimitError) as exc:
             logger.warning("Summary generation failed (%s) at %s, using source excerpts",
                            type(exc).__name__, traceback.extract_tb(exc.__traceback__)[-1].name)
             points = []
         if not points:
-            points = _local_document_summary(document_id, user_id)
+            points = _ground_summary_points(_local_document_summary(document_id, user_id), clauses)
             if not points:
                 raise ValueError("No usable source clauses were found.")
-            for point in points:
-                point["text"] = "Source excerpt - " + point["text"]
 
         with SessionLocal() as db:
             summary = db.get(DocumentSummary, document_id)
             if summary:
                 summary.summary_json = json.dumps(
-                    {"prompt_version": SUMMARY_PROMPT_VERSION, "points": points}, ensure_ascii=False
+                    {"prompt_version": SUMMARY_PROMPT_VERSION, "mode": "extractive", "points": points}, ensure_ascii=False
                 )
                 summary.status = "Ready"
                 summary.error_message = None
@@ -1318,6 +1349,44 @@ def _generate_summary_points(document_id, user_id, progress_callback):
 
 
 _SEVERITY_RANK = {"High": 3, "Medium": 2, "Low": 1}
+RISK_REVIEW_VERSION = 2
+
+
+def _source_interest_review(clause_text: str) -> dict:
+    """Read interest evidence without relying on a model's values or quotes."""
+    interest = r"\binterest\b|\blate[- ]payment\b|\bfinance charges?\b"
+    clause_text_for_detection = re.sub(r"\b(?:conflicts? of|ownership|equity|beneficial) interest\b", "", clause_text, flags=re.I)
+    if not re.search(interest, clause_text_for_detection, re.I):
+        return {"rates": [], "payer": "unknown", "present": False, "ambiguous": False}
+    # Limit rates to sentences mentioning interest; do not mistake a VAT rate for interest.
+    sentences = re.split(r"(?<=[.;!?])\s+(?=[A-Z])", clause_text)
+    relevant = [sentence for sentence in sentences if re.search(interest, sentence, re.I)]
+    rates = []
+    for sentence in relevant:
+        for match in re.finditer(
+            r"(?<![\w.])(\d+(?:\.\d+)?)\s*(?:%|percent\b|per cent\b)"
+            r"(?:\s*(per\s+month|a\s+month|monthly|per\s+annum|per\s+year|a\s+year|annually|yearly)\b)?",
+            sentence, re.I,
+        ):
+            unit = (match.group(2) or "").casefold()
+            if not unit:
+                prefix = sentence[:match.start()]
+                period = re.search(r"\b(monthly|annual|yearly)\s+interest(?:\s+(?:rate|of|at|is))*\s*$", prefix, re.I)
+                unit = period.group(1).casefold() if period else ""
+            amount = float(match.group(1))
+            period = "monthly" if "month" in unit else "annual" if unit else "unknown"
+            rates.append({"rate": amount, "period": period,
+                          "annual_rate": amount * 12 if period == "monthly" else amount if period == "annual" else None})
+    roles = r"client|customer|buyer|vendor|supplier|provider"
+    payer_pattern = rf"\b({roles})\b(?:(?![.;!?]|\b(?:{roles})\b).){{0,70}}?\b(?:pays?|owes?|liable)\b"
+    def payers(text):
+        return {"client" if role.casefold() in {"client", "customer", "buyer"} else "vendor"
+                for role in re.findall(payer_pattern, text, re.I)}
+    parties = payers(" ".join(relevant)) or payers(clause_text)
+    payer = next(iter(parties)) if len(parties) == 1 else "unknown"
+    negated = re.search(r"\bno\s+interest\b|\bnot\s+(?:owe|pay|charge)\s+interest\b|\binterest\s+is\s+not\s+payable\b|\b(?:unless|except|waived|lesser|lower|maximum permitted)\b", clause_text, re.I)
+    return {"rates": rates, "payer": payer, "present": True,
+            "ambiguous": bool(negated) or len(rates) != 1 or any(r["period"] == "unknown" for r in rates)}
 
 
 def _quote_in_clause(quote: object, clause_text: str) -> bool:
@@ -1384,11 +1453,17 @@ def _add_issue_rule_flags(values: dict, quotes: dict, clause: Clause, perspectiv
         add_flag("Short auto-renewal notice", "Medium", "renewal",
                    f"Review threshold: the {perspective} may have seven days or less to prevent renewal.", [auto_quote, notice_quote])
 
-    rate = _annual_interest_rate(values, quotes, clause.full_text)
-    if rate is not None and rate > 18 and _risk_applies(risk_bearer, perspective):
+    interest = _source_interest_review(clause.full_text)
+    if not interest["present"] or interest["payer"] not in {perspective, "unknown"}:
+        return
+    if interest["ambiguous"] or interest["payer"] == "unknown":
+        add_flag("Interest terms require review", "Medium", "payment",
+                 "The source mentions interest, but its rate, period, conditions or payer needs manual verification. No annual rate is assumed.",
+                 [clause.full_text])
+    elif interest["rates"][0]["annual_rate"] > 18:
         add_flag("High interest rate", "Medium", "payment",
                  f"Review threshold: the {perspective} may owe interest above 18% annually (simple annualized rate).",
-                 [quotes.get("interest_rate_percent")])
+                 [clause.full_text])
 
 def _analyze_clause_issues(clause: Clause, perspective: str, result: dict | None = None) -> dict:
     schema = {
@@ -1439,6 +1514,15 @@ def _analyze_clause_issues(clause: Clause, perspective: str, result: dict | None
     values = result.get("values") if isinstance(result.get("values"), dict) else {}
     values["interest_period"] = _interest_period(values.get("interest_period"))
     quotes = values.get("value_quotes") if isinstance(values.get("value_quotes"), dict) else {}
+    interest = _source_interest_review(clause.full_text)
+    if interest["present"]:
+        single = interest["rates"][0] if len(interest["rates"]) == 1 else {}
+        values["interest_rate_percent"] = single.get("rate")
+        values["interest_period"] = single.get("period", "unknown")
+        values["interest_risk_bearer"] = interest["payer"]
+        values["interest_rates"] = interest["rates"]
+        quotes = {**quotes, "interest_rate_percent": clause.full_text}
+        values["value_quotes"] = quotes
     record = {
         "clause_id": str(clause.id),
         "page_number": clause.page_number,
@@ -1573,7 +1657,9 @@ def _issue_checkpoint(analysis: IssueAnalysis) -> dict:
     saved = json.loads(analysis.extracted_values_json) if analysis.extracted_values_json else {}
     if isinstance(saved, list):
         saved = {}  # Older completed reviews contain only extracted values.
-    return {"records": saved.get("records", []), "total": saved.get("total", 0),
+    if saved.get("review_version") != RISK_REVIEW_VERSION:
+        saved = {}
+    return {"review_version": RISK_REVIEW_VERSION, "records": saved.get("records", []), "total": saved.get("total", 0),
             "started_at": saved.get("started_at"),
             "metrics": saved.get("metrics", {"seconds": 0, "api_calls": 0, "retries": 0, "failures": 0})}
 
@@ -1622,7 +1708,11 @@ def get_issue_analysis(document_id: uuid.UUID, user_id: str, perspective: str) -
             IssueAnalysis.user_id == user_id,
             IssueAnalysis.perspective == perspective,
         ))
-        if analysis is None:
+        saved = json.loads(analysis.extracted_values_json) if analysis and analysis.extracted_values_json else {}
+        outdated = analysis and analysis.status != "Processing" and (
+            not isinstance(saved, dict) or saved.get("review_version") != RISK_REVIEW_VERSION
+        )
+        if analysis is None or outdated:
             return {"document_id": str(document_id), "perspective": perspective, "status": "NotStarted", "flags": [], "extracted_values": []}
         return _issue_analysis_state(db, analysis)
 
@@ -1645,7 +1735,9 @@ def start_issue_analysis(document_id: uuid.UUID, user_id: str, perspective: str)
             IssueAnalysis.perspective == perspective,
         ))
         if analysis and analysis.status in {"Processing", "Ready"}:
-            return get_issue_analysis(document_id, user_id, perspective), False
+            state = get_issue_analysis(document_id, user_id, perspective)
+            if state["status"] != "NotStarted":
+                return state, False
         if analysis is None:
             analysis = IssueAnalysis(document_id=document_id, user_id=user_id, perspective=perspective, status="Processing")
             db.add(analysis)

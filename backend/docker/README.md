@@ -75,7 +75,8 @@ Chroma's [client/server documentation](https://docs.trychroma.com/docs/run-chrom
 The Docker-specific dependency file includes Gmail/MCP packages absent from the older
 root requirements file. The Linux image built successfully and the five services started.
 Frontend delivery, upload, processing, questions, citations, chat persistence and account
-isolation passed live checks. Automated checks passed: 95 backend tests, 25 subtests and
-7 frontend tests. AI review output still has unresolved accuracy issues: some summaries
-infer a deadline trigger absent from the source, and some risk responses omit the source
-quotes needed for interest flags. Do not treat those review checks as fully passed.
+isolation passed live checks. Automated checks passed: 99 backend tests, 31 subtests and
+7 frontend tests. Summaries now publish selected original clauses with validated citations;
+source-based interest checks no longer depend on model-provided quotes. Ambiguous interest
+terms are flagged for manual review. OCR, source selection and other model-generated risk
+judgments still need human verification.

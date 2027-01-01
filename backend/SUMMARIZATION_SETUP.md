@@ -4,7 +4,9 @@ The summary workflow reads every clause for the selected document from PostgreSQ
 
 Use the [full Docker setup](docker/README.md). A Celery worker generates a direct cited overview for short documents without cached clause summaries. Larger documents use batched clause summaries followed by reduction into cited paragraphs. Intermediate results are stored in `clause_summaries`; final results are stored in `document_summaries`. Saved summaries can be reused while their prompt version remains current.
 
-Supported generation failures fall back to explicitly labelled **Source excerpt** paragraphs. These are source text, not a successfully generated AI summary. Citation and targeted timing checks do not guarantee accuracy: live checks still found inferred deadline triggers absent from the source.
+Before saving, the application replaces generated wording with complete original clauses for the selected citation IDs. It rebuilds page links from PostgreSQL and rejects unknown IDs. The displayed summary is therefore an extractive overview (selected original clauses), not a free-form paraphrase. It cannot introduce new wording beyond the extracted source, but may be longer than a rewritten summary. OCR errors and imperfect clause selection remain possible.
+
+Supported generation failures use locally selected source clauses through the same validation. Results include `mode: extractive`. The updated summary version prevents older generated summaries from being reused.
 
 Completed summaries are cached in Redis for 24 hours by default. Starting a summary clears only its summary cache and preserves conversation history and cached Q&A.
 

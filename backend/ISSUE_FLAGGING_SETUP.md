@@ -6,7 +6,7 @@ Use the [full Docker setup](docker/README.md). Analysis is scoped to a chosen `c
 
 - Unlimited liability is High when the selected party is identified as bearing that exposure.
 - Auto-renewal with notice of seven days or less is Medium when it applies to the selected party.
-- Interest above 18% annually is Medium when it applies to the selected party. An explicit monthly rate is multiplied by 12 for the simple annualized threshold, not compound interest. The quote must support both the rate and period.
+- Interest above 18% annually is Medium when it applies to the selected party. Python reads explicit numeric rates, periods and payer wording directly from source clauses, independently of model-provided quotes. An explicit monthly rate is multiplied by 12 for the simple annualized threshold, not compound interest. Ambiguous rates, conditions, periods or payers receive an "Interest terms require review" flag instead of an assumed annual rate.
 - The missing-clause checklist checks confidentiality (Medium), data protection (Medium), and dispute resolution (Low) using simple keyword matching across extracted clause text.
 - LLM issue candidates require a quoted string that appears in the clause after whitespace normalization. Extracted values used by rules also carry source quotes; a rule is stored only when its supporting quote is found in the clause.
 - Duplicate titles in the same category are merged; the highest severity is kept and references are combined. Flags are ranked High, Medium, Low.
@@ -15,7 +15,7 @@ The rate and checklist thresholds are simple example rules in Python and can be 
 
 ## Storage and API
 
-**Known limitation:** model responses sometimes omit value quotes, causing an interest flag to be missed even when the numeric rate is extracted. Ready means processing finished, not that the review is complete or legally correct. Verify findings against the source.
+Saved reviews carry a rule version; older completed results are regenerated when the review is started again. Missing model quotes no longer suppress source-based interest checks. The parser handles common explicit numeric monthly/annual wording; unusual phrasing and OCR errors still need manual review. Ready means processing finished, not that every legal issue has been found.
 
 PostgreSQL tables are created on app startup:
 

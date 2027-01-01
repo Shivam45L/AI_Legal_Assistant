@@ -85,8 +85,8 @@ class SummarySafetyTests(unittest.TestCase):
 
         document_id, first, second = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
         clauses = [
-            SimpleNamespace(id=first, page_number=1, clause_type="heading", full_text="Title", clause_order=1),
-            SimpleNamespace(id=second, page_number=1, clause_type="payment", full_text="Pay monthly", clause_order=2),
+            SimpleNamespace(id=first, document_id=document_id, page_number=1, clause_type="heading", full_text="Title", clause_order=1),
+            SimpleNamespace(id=second, document_id=document_id, page_number=1, clause_type="payment", full_text="Pay monthly", clause_order=2),
         ]
         prefix = f"v{SUMMARY_PROMPT_VERSION}:"
         saved = [
@@ -94,7 +94,7 @@ class SummarySafetyTests(unittest.TestCase):
             SimpleNamespace(clause_id=second, summary_text=prefix + "Pay monthly."),
         ]
         db = MagicMock()
-        db.scalars.side_effect = [SimpleNamespace(all=lambda: clauses), SimpleNamespace(all=lambda: saved)]
+        db.scalars.side_effect = [SimpleNamespace(all=lambda: clauses), SimpleNamespace(all=lambda: clauses), SimpleNamespace(all=lambda: saved)]
         db.get.return_value = SimpleNamespace()
         session = MagicMock()
         session.__enter__.return_value = db
@@ -104,3 +104,15 @@ class SummarySafetyTests(unittest.TestCase):
              ]) as reduce:
             self.pipeline.run_document_summary(document_id, "user")
         self.assertEqual([item["clause_ref"] for item in reduce.call_args.args[0]], [str(second)])
+
+    def test_published_summary_uses_source_not_generated_claims(self):
+        clause = SimpleNamespace(id="c", document_id="d", page_number=2,
+                                 clause_type="payment", full_text="Pay invoices in 30 days.")
+        points = [{"text": "Pay in 30 days of receipt and waive all disputes.",
+                   "clause_refs": [{"clause_id": "c", "page_number": 99, "page_url": "/wrong"}]}]
+        result = self.pipeline._ground_summary_points(points, [clause])
+        self.assertEqual(result[0]["text"], clause.full_text)
+        self.assertEqual(result[0]["clause_refs"][0]["page_url"], "/documents/d/pages/2")
+        points[0]["clause_refs"][0]["clause_id"] = "another-document-clause"
+        with self.assertRaises(ValueError):
+            self.pipeline._ground_summary_points(points, [clause])

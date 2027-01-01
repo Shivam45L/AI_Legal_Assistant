@@ -1947,7 +1947,7 @@ async function pollSummary() {
     if (activeDocumentId !== documentId) return;
     if (!response.ok) throw new Error(state.detail || "Could not read summary status");
     summaryStatus.textContent = state.status === "Processing" ? "Summarizing clauses…" :
-      state.status === "Ready" ? (state.points.length ? "Summary ready" : "No clauses were extracted.") :
+      state.status === "Ready" ? (state.points.length ? "Summary ready - selected original clauses" : "No clauses were extracted.") :
       state.status === "Error" ? (state.error || "The summary could not be completed. Please try again.") : "Preparing summary…";
     if (state.status === "Ready") {
       renderSummary(state.points);
@@ -1971,7 +1971,7 @@ summarizeButton.addEventListener("click", async () => {
     if (activeDocumentId !== documentId) return;
     if (!response.ok) throw new Error(state.detail || "Could not start summarization");
     if (state.status === "Ready") {
-      summaryStatus.textContent = state.points.length ? "Summary ready" : "No clauses were extracted.";
+      summaryStatus.textContent = state.points.length ? "Summary ready - selected original clauses" : "No clauses were extracted.";
       renderSummary(state.points);
     } else {
       await pollSummary();
