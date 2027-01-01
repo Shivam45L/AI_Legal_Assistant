@@ -13,7 +13,7 @@ from . import redis_client
 
 logger = logging.getLogger(__name__)
 CACHE_NAMESPACE = "jurisai:cache:v1"
-SUMMARY_PROMPT_VERSION = 6
+SUMMARY_PROMPT_VERSION = 7
 def _ttl_from_env(name: str, default: int) -> int:
     try:
         return max(1, int(os.getenv(name, str(default))))
@@ -148,14 +148,16 @@ async def set_json(key: str, value: dict[str, Any], ttl_seconds: int) -> bool:
         return False
 
 
-async def invalidate_document_cache(user_id: str, document_id: str) -> int:
-    """Remove only this user's cached RAG answers and summary for this document."""
+async def invalidate_document_cache(
+    user_id: str, document_id: str, *, kinds: tuple[str, ...] = ("rag", "summary", "chat")
+) -> int:
+    """Clear the requested cache kinds for this user's document."""
     try:
         client = await redis_client.get_redis_client()
         user_scope = _digest(user_id)
         document_scope = _digest(str(document_id))
         deleted = 0
-        for kind in ("rag", "summary", "chat"):
+        for kind in kinds:
             pattern = f"{CACHE_NAMESPACE}:{kind}:{user_scope}:{document_scope}:*"
             batch: list[str] = []
             async for key in client.scan_iter(match=pattern, count=200):

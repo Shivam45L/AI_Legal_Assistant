@@ -1,6 +1,8 @@
 import time
+import os
+import uuid
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from backend import cache_service
 
@@ -64,6 +66,24 @@ class CacheServiceTests(unittest.IsolatedAsyncioTestCase):
         await cache_service.set_json(key, {"status": "Ready"}, 1)
         self.client.expirations[key] = time.monotonic() - 1
         self.assertIsNone(await cache_service.get_json(key))
+
+    async def test_starting_summary_preserves_chat_and_answers(self):
+        os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://test:test@localhost/test")
+        os.environ.setdefault("GROQ_API_KEY", "test-key")
+        with patch("chromadb.PersistentClient", return_value=MagicMock()):
+            from backend import main
+        document_id = uuid.uuid4()
+        chat_key = cache_service.chat_key("owner", str(document_id))
+        answer_key = cache_service.rag_cache_key("owner", str(document_id), "question", model="m", top_k=6, embedding_model="e")
+        summary_key = cache_service.summary_cache_key("owner", str(document_id), "fp", model="m")
+        for key in (chat_key, answer_key, summary_key):
+            await cache_service.set_json(key, {"saved": True}, 60)
+        with patch.object(main.rag_pipeline, "start_document_summary", return_value=({"status": "Processing"}, True)), \
+             patch.object(main.celery_tasks, "enqueue_task", return_value="job"):
+            await main.start_summary(document_id, "owner")
+        self.assertIsNone(await cache_service.get_json(summary_key))
+        self.assertEqual(await cache_service.get_json(chat_key), {"saved": True})
+        self.assertEqual(await cache_service.get_json(answer_key), {"saved": True})
 
     async def test_invalidation_only_removes_requested_user_document(self):
         key_a = cache_service.rag_cache_key(

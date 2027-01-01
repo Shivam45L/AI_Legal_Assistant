@@ -1,0 +1,11 @@
+**
+!backend/
+!backend/**
+!frontend/
+!frontend/**
+**/__pycache__/
+**/*.pyc
+**/.env
+**/*.log
+backend/tests/
+frontend/tests/

@@ -401,7 +401,7 @@ async def start_summary(
     try:
         state, should_start = await run_in_threadpool(rag_pipeline.start_document_summary, document_id, user_id)
         if should_start:
-            await cache_service.invalidate_document_cache(user_id, str(document_id))
+            await cache_service.invalidate_document_cache(user_id, str(document_id), kinds=("summary",))
             try:
                 task_id = await run_in_threadpool(celery_tasks.enqueue_task,
                     celery_tasks.summarize_document_task, [str(document_id), user_id],

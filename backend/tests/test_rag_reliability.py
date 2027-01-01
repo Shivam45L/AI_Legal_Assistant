@@ -24,6 +24,22 @@ class ReliabilityTests(unittest.TestCase):
             with self.subTest(words=words, overlap=overlap), self.assertRaises(ValueError):
                 self.pipeline.validate_chunk_settings(words, overlap)
 
+    def test_docker_uses_chroma_server_without_opening_local_storage(self):
+        with patch.dict(os.environ, {"CHROMA_HOST": "chroma", "CHROMA_PORT": "8000"}), \
+             patch.object(self.pipeline.chromadb, "HttpClient") as remote, \
+             patch.object(self.pipeline.chromadb, "PersistentClient") as local:
+            self.assertIs(self.pipeline.create_chroma_client(), remote.return_value)
+            remote.assert_called_once_with(host="chroma", port=8000)
+            local.assert_not_called()
+
+    def test_local_setup_keeps_persistent_chroma_storage(self):
+        with patch.dict(os.environ, {"CHROMA_HOST": ""}), \
+             patch.object(self.pipeline.chromadb, "HttpClient") as remote, \
+             patch.object(self.pipeline.chromadb, "PersistentClient") as local:
+            self.assertIs(self.pipeline.create_chroma_client(), local.return_value)
+            local.assert_called_once_with(path=self.pipeline.CHROMA_PATH)
+            remote.assert_not_called()
+
     def test_pdf_validation(self):
         pipeline = self.pipeline
         for encrypted, pages in [(True, [1]), (False, [])]:

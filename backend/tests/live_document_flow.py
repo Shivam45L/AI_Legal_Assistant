@@ -6,7 +6,9 @@ Creates temporary accounts and removes their data when the check finishes.
 """
 import hashlib
 import json
+import os
 import secrets
+import sys
 import time
 from io import BytesIO
 from pathlib import Path
@@ -19,9 +21,9 @@ from redis import Redis
 from sqlalchemy import create_engine, text
 
 
-def sample_pdf():
+def sample_pdf(sentences=None):
     writer = PdfWriter()
-    for sentence in (
+    for sentence in sentences or (
         "Payment is due within thirty days after receipt of an invoice.",
         "Either party may terminate with forty-seven days of written notice.",
     ):
@@ -45,12 +47,13 @@ def require(response, status):
     return response
 
 
-def run():
+def run(reviews=False):
+    sys.stdout.reconfigure(encoding="utf-8")
     root = Path(__file__).resolve().parents[2]
-    config = dotenv_values(root / ".env")
+    config = {**dotenv_values(root / ".env"), **os.environ}
     engine = create_engine(config["DATABASE_URL"], hide_parameters=True, connect_args={"connect_timeout": 5})
     redis = Redis.from_url(config.get("REDIS_URL") or "redis://127.0.0.1:6379/0", socket_timeout=5)
-    clients = [httpx.Client(base_url="http://127.0.0.1:8000", timeout=180) for _ in range(2)]
+    clients = [httpx.Client(base_url=config.get("LIVE_BASE_URL", "http://127.0.0.1:8000"), timeout=180) for _ in range(2)]
     users = ["flowcheck_" + secrets.token_hex(6) for _ in clients]
     created = []
     documents = []
@@ -67,7 +70,9 @@ def run():
         print("Temporary accounts authenticated", flush=True)
         owner, other = clients
         start = time.monotonic()
-        uploaded = require(owner.post("/documents", files={"file": ("synthetic-flow-check.pdf", sample_pdf(), "application/pdf")}), 202).json()
+        if reviews:
+            from live_review_flow import ORIGINAL, verify_reviews
+        uploaded = require(owner.post("/documents", files={"file": ("synthetic-flow-check.pdf", sample_pdf(ORIGINAL if reviews else None), "application/pdf")}), 202).json()
         doc_id = uploaded["document_id"]
         documents.append(doc_id)
         jobs.append(uploaded["task_id"])
@@ -111,10 +116,26 @@ def run():
             require(other.get(path), 404)
         require(other.post("/questions", json={"document_id": doc_id, "question": "What is the notice?"}), 404)
         print("Cross-account document/question/citation access blocked", flush=True)
+        if reviews:
+            verify_reviews(owner, other, doc_id, documents, jobs, engine, redis, users[0])
         print("LIVE FLOW PASSED", flush=True)
     finally:
         # Remove only records created by this run, after workers have completed.
         cleanup_ok = True
+        # Review jobs may still run after an HTTP timeout; never delete their inputs.
+        for attempt in range(15):
+            with engine.connect() as conn:
+                pending = sum(conn.scalar(text("SELECT count(*) FROM background_jobs WHERE user_id=:user AND status NOT IN ('SUCCESS','FAILURE')"), {"user": user}) for user in created)
+            if not pending:
+                break
+            time.sleep(2)
+        if pending:
+            print("Cleanup deferred: synthetic jobs still active for", created, flush=True)
+            for client in clients:
+                client.close()
+            redis.close()
+            engine.dispose()
+            raise RuntimeError("Synthetic jobs are still active; cleanup must wait for completion")
         for doc_id in documents:
             try:
                 state = clients[0].get(f"/documents/{doc_id}")

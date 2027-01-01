@@ -27,6 +27,29 @@ class SummarySafetyTests(unittest.TestCase):
                     {"clause_ref": "b", "summary": "Second"},
                 ])
 
+    def test_summary_rejects_invented_receipt_and_survival_terms(self):
+        source = "Client pays invoices in 30 days. Vendor liability is unlimited."
+        for summary in ("Invoices are due within 30 days of receipt.",
+                        "Vendor liability continues after termination.",
+                        "Confidentiality applies during the contract and beyond."):
+            with self.subTest(summary=summary), self.assertRaises(ValueError):
+                self.pipeline._validate_summary_timing(summary, source)
+        self.pipeline._validate_summary_timing("Invoices are due in 30 days.", source)
+        self.pipeline._validate_summary_timing("Invoices are due within 30 days of receipt.",
+                                               "Invoices are payable 30 days after they are received.")
+        self.pipeline._validate_summary_timing("Confidentiality continues after termination.",
+                                               "Confidentiality obligations survive termination.")
+
+    def test_overview_retries_an_unsupported_timing_detail(self):
+        import uuid
+        bad = SimpleNamespace(content='{"points":[{"text":"Pay within 30 days of receipt.","clause_refs":["1"]}]}')
+        good = SimpleNamespace(content='{"points":[{"text":"Pay invoices within 30 days.","clause_refs":["1"]}]}')
+        rows = [(uuid.uuid4(), 1, "payment", "Pay invoices within 30 days.", 0)]
+        with patch.object(self.pipeline, "invoke_groq", side_effect=[bad, good]) as invoke:
+            result = self.pipeline._ai_overview(uuid.uuid4(), rows)
+        self.assertEqual(invoke.call_count, 2)
+        self.assertEqual(result[0]["text"], "Pay invoices within 30 days.")
+
     def test_shortening_preserves_all_references(self):
         points = [{"text": str(i), "clause_refs": [str(i)]} for i in range(12)]
         shortened = self.pipeline.concise_summary_points(points)

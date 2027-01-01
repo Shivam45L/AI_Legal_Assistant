@@ -1,0 +1,104 @@
+name: legal-ai-full
+
+x-app: &app
+  image: legal-ai-full-app:local
+  pull_policy: never
+  env_file:
+    - ../../.env
+  environment: &app-env
+    DATABASE_URL: postgresql+psycopg://legal_ai:${POSTGRES_PASSWORD:?Run backend/docker/start.py first}@postgres:5432/legal_ai
+    REDIS_URL: redis://redis:6379/0
+    CELERY_BROKER_URL: redis://redis:6379/1
+    CELERY_RESULT_BACKEND: redis://redis:6379/2
+    CHROMA_HOST: chroma
+    CHROMA_PORT: "8000"
+    HF_HOME: /models
+    TESSERACT_CMD: /usr/bin/tesseract
+    # This stack is localhost HTTP. Use true behind HTTPS when deploying.
+    COOKIE_SECURE: "false"
+    GOOGLE_GMAIL_REDIRECT_URI: http://127.0.0.1:${APP_PORT:-8080}/gmail/callback
+  volumes:
+    - model_cache:/models
+  restart: unless-stopped
+  init: true
+
+services:
+  postgres:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_USER: legal_ai
+      POSTGRES_DB: legal_ai
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run backend/docker/start.py first}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U legal_ai -d legal_ai"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  chroma:
+    image: legal-ai-full-app:local
+    pull_policy: never
+    command: ["chroma", "run", "--host", "0.0.0.0", "--port", "8000", "--path", "/data"]
+    volumes:
+      - chroma_data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v2/heartbeat', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 20
+      start_period: 20s
+    restart: unless-stopped
+
+  api:
+    <<: *app
+    build:
+      context: ../..
+      dockerfile: backend/docker/Dockerfile
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      chroma:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 60
+      start_period: 120s
+
+  celery-worker:
+    <<: *app
+    command: ["celery", "-A", "backend.celery_app:celery_app", "worker", "--loglevel=info", "--pool=solo"]
+    depends_on:
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      chroma:
+        condition: service_healthy
+    stop_grace_period: 120s
+
+volumes:
+  postgres_data:
+  redis_data:
+  chroma_data:
+  model_cache:
