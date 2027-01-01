@@ -1,19 +1,23 @@
-# Step 5: clause summarization
+# Document summaries
 
-The summary endpoint reads every clause for the selected document from PostgreSQL, ordered by PDF page and the clause order recorded during ingestion. It does not query ChromaDB.
+The summary workflow reads every clause for the selected document from PostgreSQL, ordered by PDF page and the clause order recorded during ingestion. It does not query ChromaDB.
 
-For clauses without a saved map summary, the background worker sends one clause per Groq request and stores each result in `clause_summaries`. It then sends the ordered map summaries to Groq for one reduce request and stores the cited points in `document_summaries`. If a summary run fails, saved clause summaries remain available for a retry. A completed summary is reused by later requests.
+Use the [full Docker setup](docker/README.md). A Celery worker generates a direct cited overview for short documents without cached clause summaries. Larger documents use batched clause summaries followed by reduction into cited paragraphs. Intermediate results are stored in `clause_summaries`; final results are stored in `document_summaries`. Saved summaries can be reused while their prompt version remains current.
+
+Supported generation failures fall back to explicitly labelled **Source excerpt** paragraphs. These are source text, not a successfully generated AI summary. Citation and targeted timing checks do not guarantee accuracy: live checks still found inferred deadline triggers absent from the source.
+
+Completed summaries are cached in Redis for 24 hours by default. Starting a summary clears only its summary cache and preserves conversation history and cached Q&A.
 
 ## Settings
 
-The code defaults to `GROQ_RPM_LIMIT=4` and `SUMMARY_MAX_WORKERS=2`. To override them, set these values in the project `.env` file:
+The code defaults to `GROQ_RPM_LIMIT=4` and `SUMMARY_BATCH_CHARS=24000`. Override them in the project `.env`:
 
 ```env
 GROQ_RPM_LIMIT=4
-SUMMARY_MAX_WORKERS=2
+SUMMARY_BATCH_CHARS=24000
 ```
 
-`GROQ_RPM_LIMIT` is a rolling per-minute cap shared by Q&A and summary LLM calls inside one application process. `SUMMARY_MAX_WORKERS` controls the number of clause map tasks submitted concurrently. Groq limits are account/model specific and can also include token limits; choose a cap and worker count that fit the limits shown in your Groq account. With multiple FastAPI worker processes, each process has its own in-memory limiter.
+The application combines a per-process limiter with a Redis-backed Groq request limiter shared by processes using that Redis instance. Separate installations do not share this coordination. Groq can impose additional account/model limits. Restart/rebuild the relevant services after configuration changes; for Docker, rerun `python backend/docker/start.py` from the project root.
 
 ## API
 
@@ -21,4 +25,3 @@ SUMMARY_MAX_WORKERS=2
 - `GET /documents/{document_id}/summary` returns `NotStarted`, `Processing`, `Ready`, or `Error`, plus cited points when ready.
 
 The frontend uses the authenticated session cookie for these routes.
-

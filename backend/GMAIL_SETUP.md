@@ -14,6 +14,8 @@ uncertain tool result is marked **Unknown**. Check Gmail Sent before retrying.
 
 ## Configure Google
 
+For the full Docker stack, use `http://127.0.0.1:8080/gmail/callback` (or your configured `APP_PORT`) instead of the native-development port `8000` shown below. Compose sets the Docker callback automatically; register that exact URL with Google. Connect Gmail again in the separate Docker installation. See the [Docker guide](docker/README.md).
+
 1. Create or select a Google Cloud project. Follow [Google's Gmail MCP setup guide](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server) to enable the Gmail API and Gmail MCP service.
 2. Create a Web application OAuth client in Google Auth Platform. Select **Use this client for an AI-powered agent**. Configure the consent screen and test users if the app is in testing.
 3. Add `http://127.0.0.1:8000/gmail/callback` as an authorized redirect URI for local development. Use your exact public HTTPS origin in deployment.

@@ -1,5 +1,7 @@
 # Run the whole application with Docker
 
+For the feature overview, architecture and project status, see the [project README](../../README.md). This guide is for the full stack; the root `compose.yaml` is the older Redis/Celery-only setup.
+
 From `C:\Users\shiva\Legal_AI`, with Docker Desktop running:
 
 ```powershell

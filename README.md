@@ -1,77 +1,137 @@
-<<<<<<< HEAD
-# AI_Legal_Assistant
-Build a document-focused legal AI assistant that uses RAG and agentic workflows to identify relevant  clauses, summarize contractual information, compare documents, flag potential issues, and provide  traceable answers grounded in the source documents.
-=======
-<<<<<<< HEAD
-# Legal PDF RAG web app
+# JurisAI — AI Legal Assistant
 
-The code is separated into `frontend/`, `backend/main.py`, and `backend/rag_pipeline.py`. The frontend talks to FastAPI. The backend saves PDFs and full clauses in PostgreSQL, indexes embedded chunks in ChromaDB, and asks Groq questions with page citations.
+A document-focused web application for uploading contracts, asking questions with source citations, generating summaries, reviewing potential risks, and comparing contract versions.
 
-## 1. Create and connect PostgreSQL
+This is a learning and portfolio project. Core workflows have been tested with real services, but AI review accuracy needs improvement before use with real client documents.
 
-Create a PostgreSQL database named `legal_ai` (or use another database name). Set `DATABASE_URL` to its SQLAlchemy URL. On first start, FastAPI creates the `documents` and `clauses` tables.
+## Features
 
-Create a private `.env` file in the project root (`Legal_AI/.env`) by copying `.env.example`:
+- PDF upload, duplicate detection, processing status, retry and search-index rebuild.
+- Conversational document Q&A with citations that open individual PDF pages.
+- Redis memory for the last five question–answer pairs per user/document and a New Chat action.
+- Document summaries with collapsible source references.
+- Risk assessment from Client or Vendor perspectives with quoted evidence.
+- Contract comparison, including changed, unchanged, added, removed and uncertain matches.
+- Clause lookup and optional Gmail delivery with explicit send approval.
+- Account login and document access scoped to the authenticated user.
+
+## Quick start with Docker
+
+Requirements: Docker Desktop running with Linux containers, Python 3 for the startup helper, a Groq API key, and internet access for the first build/model download.
+
+From the project root, create a private `.env` with at least:
+
+```dotenv
+GROQ_API_KEY=your_groq_api_key
+```
+
+Keep an existing `.env`; do not replace its credentials. Start the application:
 
 ```powershell
-Copy-Item .env.example .env
+python backend/docker/start.py
 ```
 
-Then edit `.env` and set your PostgreSQL password and your own Groq API key. Do not commit `.env`.
-The checked-in `.env.example` contains placeholders only.
+Open **http://127.0.0.1:8080** and sign up. FastAPI serves the frontend, so no separate frontend server is needed.
 
-```env
-DATABASE_URL=postgresql+psycopg://postgres:YOUR_PASSWORD@localhost:5432/legal_ai
-GROQ_API_KEY=YOUR_GROQ_API_KEY
-CHROMA_PATH=./chroma
-LLM_MODEL=openai/gpt-oss-120b
-TOP_K=6
+The helper generates a private `backend/docker/.env` containing a random PostgreSQL password and `APP_PORT=8080`, validates Compose, builds the image and starts the services. The first build and model download take longer than later starts.
+
+**Docker uses a separate database and vector index.** Existing local accounts and documents are not migrated automatically or deleted. Reupload sample documents, or plan a separate migration to retain existing records.
+
+### Useful commands
+
+Run from the project root:
+
+```powershell
+# Validate configuration without starting containers
+python backend/docker/start.py --validate-only
+
+# Rebuild and start after code changes
+python backend/docker/start.py
+
+# Status and recent logs
+docker compose --env-file .env --env-file backend/docker/.env -f backend/docker/compose.yaml ps
+docker compose --env-file .env --env-file backend/docker/.env -f backend/docker/compose.yaml logs --tail 80 api celery-worker
+
+# Stop containers while preserving stored data
+docker compose --env-file .env --env-file backend/docker/.env -f backend/docker/compose.yaml down
 ```
 
-Replace the example database user, password, and Groq key with your own values. Keep `.env` private.
+Do not add `-v` to `down` unless you intend to delete the installation's volumes. Keep the generated Docker `.env`: changing its password does not update an already initialized PostgreSQL database.
 
-## 2. Install and run
+The root `compose.yaml` is the older Redis/Celery-only setup. Use the helper above for the **full stack**. See the [Docker guide](backend/docker/README.md) or the [legacy Windows setup](backend/REDIS_CELERY_SETUP.md).
 
-From the project root (`Legal_AI`), create/activate a Python environment, then run:
+## Architecture and technology
 
-```bash
-python -m pip install -r requirements.txt
-python -m uvicorn backend.main:app --reload
+| Component | Purpose |
+| --- | --- |
+| HTML, CSS, vanilla JavaScript | Browser interface served by FastAPI |
+| FastAPI and SQLAlchemy | Authenticated endpoints and database access |
+| PostgreSQL | Users, sessions, PDFs, clauses, job records and saved analyses |
+| Redis | Task queues/results, answer caches, chat history and shared Groq request limiting |
+| Celery | Background ingestion, summaries, risk reviews and comparison |
+| ChromaDB | Chunks, embeddings and source metadata |
+| Sentence Transformers | Local embedding generation |
+| PDFium, PyPDF2, Tesseract | Text extraction, cited-page rendering and conditional OCR |
+| Groq and LangChain | Generated answers and analysis |
+| Gmail MCP | Optional approved email delivery through Google |
+
+Docker runs `api`, `celery-worker`, `postgres`, `redis` and `chroma`. API and worker connect to the same Chroma HTTP server. PostgreSQL, Redis, Chroma and the embedding-model cache use persistent volumes. Groq and Gmail remain external services.
+
+### Upload → processing → question → citation
+
+1. An authenticated upload saves the PDF and fingerprint in PostgreSQL and queues a Celery job through Redis.
+2. The worker extracts native text, uses OCR on pages with insufficient readable text, saves clauses, generates embeddings locally and indexes chunks in ChromaDB.
+3. The document becomes Ready, or Error with a processing message. Status lookups defer loading PDF bytes.
+4. A question searches the selected user's document. Recent chat provides conversational context; retrieved passages provide evidence for Groq.
+5. Answers contain validated citation IDs and links to `/documents/{id}/pages/{n}`. The endpoint checks ownership and returns only the cited page.
+
+Summaries, risk reviews and comparisons use PostgreSQL clauses rather than vector search. Their results are saved for reuse.
+
+## Authentication, configuration and privacy
+
+Login uses an HTTP-only session cookie backed by PostgreSQL, with an eight-hour expiry. The old `X-User-ID` demo authentication is no longer used.
+
+Chat memory defaults to one hour after the last successfully saved exchange and retains five pairs. New Chat clears it. Starting a summary preserves chat history.
+
+The root `.env` supplies application settings. Docker overrides service addresses, the Chroma host, OCR executable and local cookie settings. `backend/docker/.env` controls the container database password and application port. Never commit either file.
+
+For Gmail, register `http://127.0.0.1:8080/gmail/callback` in your Google OAuth client, adjusting the port if changed. See the [Gmail setup guide](backend/GMAIL_SETUP.md).
+
+Document text included in analysis requests is sent to Groq. Approved email content is sent to Google. Use only material you are authorized to share with these services.
+
+## Tests and current limitations
+
+Last recorded automated verification: **95 backend tests, 25 subtests and 7 frontend tests passed**. From the project root, with application dependencies and pytest installed (and Node.js for frontend tests):
+
+```powershell
+python -B -m pytest -q backend/tests
+node --test frontend/tests/*.test.cjs
 ```
 
-The backend reads `.env` from the project root even if the server is started from another working directory. If a required setting is missing, startup reports its name and the `.env` file to configure.
+The complete dependency list used by Docker is [backend/docker/requirements.txt](backend/docker/requirements.txt). The older root requirements file omits some Gmail/MCP dependencies.
 
-Open `http://127.0.0.1:8000`. FastAPI serves the frontend from `frontend/`, so browser requests use the same origin and do not need a separate CORS setup.
+The manual [document-flow](backend/tests/live_document_flow.py) and [review-flow](backend/tests/live_review_flow.py) scripts use synthetic contracts, temporary accounts and real services. They require matching API/database/Redis settings and make real Groq requests; they are not automatic unit tests. Successful runs clean up their temporary records.
 
-## 3. How the pieces connect
+Live checks verified Docker startup, frontend delivery, upload, processing, questions, citations, chat persistence, ownership checks and comparison of sample contracts. **The complete AI review check has not passed:**
 
-1. The browser sends the selected PDF as `multipart/form-data` to `POST /documents`.
-2. FastAPI saves its bytes and metadata in PostgreSQL with `Processing` status, then starts ingestion in a background task.
-3. The page checks `GET /documents/{document_id}` until status is `Ready`. Ingestion extracts text page by page, splits and labels clauses, saves full clauses in PostgreSQL, then stores chunk text, embeddings, page numbers, and ownership metadata in ChromaDB.
-4. The browser sends `{ "document_id": "...", "question": "..." }` to `POST /questions`. FastAPI searches ChromaDB for six chunks scoped to that user and document, sends the question and chunks to Groq in one call, and validates returned citation IDs against retrieved chunk IDs.
-5. The browser displays the answer and snippets. A citation requests `GET /documents/{document_id}/file` and opens the PDF at its cited page.
+- Summaries can infer timing details absent from the source despite prompt constraints and targeted validation.
+- Risk extraction sometimes omits source quotes required by the interest rule, causing a missed flag.
+- Citations and quotes help verification; they do not prove every generated conclusion is correct.
 
-## Login identity
+Use sample contracts for demos. Before public/client deployment, resolve these accuracy issues, configure HTTPS and secure cookies, and verify backup and restore. The provided Compose configuration is for localhost development, not production deployment.
 
-For this sample, the frontend sends `X-User-ID` and starts with `demo-user`. That value is only an example identity, not login or authentication. In your app, replace the `current_user_id` dependency in `backend/main.py` with the user ID from your authenticated session, and have the frontend send that session's cookie/token. Keep the same identity on upload, status, question, and PDF requests so document filtering works.
+## Project guide
 
-## Separate files
+| Path | Contents |
+| --- | --- |
+| `frontend/` | Main interface, login/signup pages and frontend tests |
+| `backend/main.py` | API routes and frontend serving |
+| `backend/rag_pipeline.py` | Models, ingestion, retrieval and analysis |
+| `backend/auth.py` | Password and session handling |
+| `backend/tasks.py`, `backend/celery_app.py` | Background jobs and queue configuration |
+| `backend/cache_service.py`, `backend/redis_client.py` | Caches and conversation memory |
+| `backend/gmail_*.py` | Gmail connection, approval and delivery |
+| `backend/docker/` | Full-stack Docker configuration, dependencies and startup helper |
+| `backend/tests/` | Regression tests and manual live checks |
 
-- `frontend/index.html`, `frontend/styles.css`, `frontend/app.js` — browser interface.
-- `backend/main.py` — FastAPI routes and frontend serving.
-- `backend/rag_pipeline.py` — PostgreSQL models, PDF ingestion, ChromaDB retrieval, Groq call, and citation validation.
-- `app.py` — optional short entry point if you prefer running `uvicorn app:app --reload`.
-
-## Pipeline endpoints
-
-- `POST /documents` — upload one PDF; responds with the document ID and `Processing` status.
-- `GET /documents/{document_id}` — read the current processing status.
-- `POST /questions` — ask about a ready document and receive claims plus source snippets/page links.
-- `GET /documents/{document_id}/file` — read the original PDF inline.
-
-ChromaDB is persisted locally at `CHROMA_PATH`. Clause splitting uses numbered headings and paragraph boundaries; clause labels include payment, termination, liability, and other. Long clauses are divided into overlapping chunks.
-=======
-# AI_Legal_Assistant
-Build a document-focused legal AI assistant that uses RAG and agentic workflows to identify relevant  clauses, summarize contractual information, compare documents, flag potential issues, and provide  traceable answers grounded in the source documents.
->>>>>>> e34a012be22b257a39ad3c43ad7412a74128d0fd
->>>>>>> d0c3f57 (Initial clean commit)
+Feature guides: [summaries](backend/SUMMARIZATION_SETUP.md), [risk assessment](backend/ISSUE_FLAGGING_SETUP.md), [comparison](backend/DOCUMENT_COMPARISON_SETUP.md), [OCR](backend/OCR_SETUP.md), and [Docker](backend/docker/README.md).
